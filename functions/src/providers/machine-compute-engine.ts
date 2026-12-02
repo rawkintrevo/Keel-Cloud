@@ -16,6 +16,11 @@ interface ComputeOperation {name?: string; status?: string; error?: {errors?: Ar
 interface ComputeInstance {id?: string; status?: string; labels?: Record<string, string>;}
 interface ComputeDisk {labels?: Record<string, string>;}
 
+export function machineInstanceRequestId(requestId: string): string {
+  const hash = createHash("sha256").update(`${requestId}-instance`).digest("hex");
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
 export class MachineComputeEngineProvider implements MachineProvider {
   private readonly auth = new GoogleAuth({scopes: ["https://www.googleapis.com/auth/cloud-platform"]});
 
@@ -43,7 +48,8 @@ export class MachineComputeEngineProvider implements MachineProvider {
     };
     await this.createDataDisk(resource, spec, requestId);
     await reportProgress(onProgress, "data_disk_created", resource);
-    await this.createInstance(resource, spec, requestId);
+    // GCE deduplicates request IDs across API methods, including disks.insert.
+    await this.createInstance(resource, spec, machineInstanceRequestId(requestId));
     const observation = await this.observe(resource);
     assertOwned(resource, observation);
     resource.instanceNumericId = observation.instanceNumericId;
