@@ -55,6 +55,14 @@ export default function App() {
   const [machineName, setMachineName] = useState("");
   const [machinePreset, setMachinePreset] = useState<MachinePresetId>("small");
   const [machineBusy, setMachineBusy] = useState<string | null>(null);
+  const [pendingMachine, setPendingMachine] = useState<{name: string; existingIds: string[]; hubId: string} | null>(null);
+
+  useEffect(() => {
+    if (pendingMachine && (selectedHubId !== pendingMachine.hubId || machines.some((machine) => machine.name === pendingMachine.name && !pendingMachine.existingIds.includes(machine.id)))) {
+      setPendingMachine(null);
+      setMachineBusy(null);
+    }
+  }, [machines, pendingMachine, selectedHubId]);
 
   useEffect(() => {
     if (!firebaseAuth || demoMode || configurationError) return;
@@ -187,7 +195,11 @@ export default function App() {
     const machinesQuery = query(collection(firebaseDb, `workspaces/${workspace.id}/hubs/${selectedHubId}/machines`), orderBy("name"));
     return onSnapshot(machinesQuery, (snapshot) => {
       setMachines(snapshot.docs.map((item) => ({id: item.id, ...(item.data() as MachineDocument)})));
-    }, () => setNotice("Machine records could not be loaded."));
+    }, () => {
+      setNotice("Machine records could not be loaded. Refresh to check whether your machine was created.");
+      setPendingMachine(null);
+      setMachineBusy(null);
+    });
   }, [configurationError, demoMode, selectedHubId, workspace]);
 
   useEffect(() => {
@@ -318,7 +330,7 @@ export default function App() {
   }
 
   async function createMachine() {
-    if (!currentHub || !machineName.trim()) return;
+    if (!currentHub || !machineName.trim() || machineBusy) return;
     const name = machineName.trim();
     setMachineBusy("create");
     setMachineDialogOpen(false);
@@ -333,11 +345,11 @@ export default function App() {
     if (!firebaseFunctions) { setMachineBusy(null); return; }
     try {
       await httpsCallable(firebaseFunctions, "createMachine")({workspaceId: activeWorkspace.id, hubId: currentHub.id, name, presetId: machinePreset, requestId: crypto.randomUUID()});
+      setPendingMachine({name, existingIds: machines.map((machine) => machine.id), hubId: currentHub.id});
       setMachineName("");
       setNotice("Machine provisioning accepted. The portal will show progress here; pairing remains a normal Keel action.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Machine provisioning was rejected.");
-    } finally {
       setMachineBusy(null);
     }
   }
@@ -503,7 +515,7 @@ function Overview({startBusy, hub, hubs, machines, selectedHubId, onSelectHub, c
 }
 
 function MachinesPanel({machines, canManage, canOperate, onCreate, onCommand, dialogOpen, machineName, machinePreset, setMachineName, setMachinePreset, busy, onSubmit, onClose}: {machines: MachineView[]; canManage: boolean; canOperate: boolean; onCreate: () => void; onCommand: (machine: MachineView, command: "start" | "stop" | "refresh") => void; dialogOpen: boolean; machineName: string; machinePreset: MachinePresetId; setMachineName: (value: string) => void; setMachinePreset: (value: MachinePresetId) => void; busy: string | null; onSubmit: () => void; onClose: () => void}) {
-  return <section className="panel machines-panel"><div className="panel-heading"><div><span className="eyebrow accent">MACHINES</span><h3>Keel workers</h3></div>{canManage && <button className="primary-button" onClick={onCreate}>Add machine <span>→</span></button>}</div><p className="muted">These GCP VMs run Keel and pair through its normal device flow. The portal controls infrastructure only; it does not configure accounts, skills, models, or pairing credentials.</p>{machines.length === 0 ? <div className="machine-empty"><strong>No machines yet</strong><span>Choose a fixed size to provision a persistent worker for this Hub.</span></div> : <div className="machine-list">{machines.map((machine) => { const pending = Boolean(machine.activeOperationId) || ["accepted", "dispatching", "submitted", "checking"].includes(machine.latestOperation?.state ?? ""); const running = machine.observedState === "running"; return <article className="machine-row" key={machine.id}><div className="machine-main"><div className="machine-icon">▦</div><div><strong>{machine.name}</strong><small>{titleCase(machine.presetId)} · {machine.machineType} · Keel {machine.keelRelease}</small></div></div><span className={`machine-state ${running ? "running" : pending ? "pending" : ""}`}>{pending ? "In progress" : titleCase(machine.observedState)}</span><div className="machine-actions"><button className="icon-button" title={`Refresh ${machine.name}`} disabled={Boolean(busy)} onClick={() => onCommand(machine, "refresh")}>↻</button>{running ? <button className="secondary-button" disabled={!canOperate || pending || Boolean(busy)} onClick={() => onCommand(machine, "stop")}>Stop</button> : <button className="secondary-button" disabled={!canOperate || pending || Boolean(busy)} onClick={() => onCommand(machine, "start")}>Start</button>}</div>{machine.lastSafeError && <p className="machine-error">{machine.lastSafeError.message}</p>}<p className="machine-access">{machine.accessInstructions ?? "Use the administrator-provided IAP tunnel to reach Keel at localhost:8787, then complete normal pairing against this Hub."}</p></article>; })}</div>}{dialogOpen && <div className="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="machine-dialog-title"><div className="machine-dialog-card"><span className="eyebrow accent">NEW MACHINE</span><h3 id="machine-dialog-title">Provision a Keel worker</h3><label>Machine name<input autoFocus value={machineName} onChange={(event) => setMachineName(event.target.value)} placeholder="Worker one" /></label><fieldset><legend>Size</legend>{(["small", "medium", "large"] as const).map((preset) => <label className="preset-option" key={preset}><input type="radio" name="machine-preset" value={preset} checked={machinePreset === preset} onChange={() => setMachinePreset(preset)} /><span><strong>{titleCase(preset)}</strong><small>{preset === "small" ? "e2-medium · shared CPU · 4 GiB" : preset === "medium" ? "e2-standard-2 · 2 vCPUs · 8 GiB" : "e2-standard-4 · 4 vCPUs · 16 GiB"}</small></span></label>)}</fieldset><p className="fine-print">Running machines incur Compute charges. Stopped machines retain their persistent disk, which continues to cost money. Pairing and Keel configuration happen separately in Keel.</p><div className="hub-actions"><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!machineName.trim() || busy === "create"} onClick={onSubmit}>{busy === "create" ? "Provisioning…" : "Provision machine"} <span>→</span></button></div></div></div>}</section>;
+  return <section className="panel machines-panel"><div className="panel-heading"><div><span className="eyebrow accent">MACHINES</span><h3>Keel workers</h3></div>{canManage && <button className="primary-button" onClick={onCreate} disabled={Boolean(busy)} aria-busy={busy === "create"}>{busy === "create" ? <><span className="machine-create-spinner" aria-hidden="true" /> Adding machine…</> : <>Add machine <span>→</span></>}</button>}</div><p className="muted">These GCP VMs run Keel and pair through its normal device flow. The portal controls infrastructure only; it does not configure accounts, skills, models, or pairing credentials.</p>{machines.length === 0 ? <div className="machine-empty"><strong>No machines yet</strong><span>Choose a fixed size to provision a persistent worker for this Hub.</span></div> : <div className="machine-list">{machines.map((machine) => { const pending = Boolean(machine.activeOperationId) || ["accepted", "dispatching", "submitted", "checking"].includes(machine.latestOperation?.state ?? ""); const running = machine.observedState === "running"; return <article className="machine-row" key={machine.id}><div className="machine-main"><div className="machine-icon">▦</div><div><strong>{machine.name}</strong><small>{titleCase(machine.presetId)} · {machine.machineType} · Keel {machine.keelRelease}</small></div></div><span className={`machine-state ${running ? "running" : pending ? "pending" : ""}`}>{pending ? "In progress" : titleCase(machine.observedState)}</span><div className="machine-actions"><button className="icon-button" title={`Refresh ${machine.name}`} disabled={Boolean(busy)} onClick={() => onCommand(machine, "refresh")}>↻</button>{running ? <button className="secondary-button" disabled={!canOperate || pending || Boolean(busy)} onClick={() => onCommand(machine, "stop")}>Stop</button> : <button className="secondary-button" disabled={!canOperate || pending || Boolean(busy)} onClick={() => onCommand(machine, "start")}>Start</button>}</div>{machine.lastSafeError && <p className="machine-error">{machine.lastSafeError.message}</p>}<p className="machine-access">{machine.accessInstructions ?? "Use the administrator-provided IAP tunnel to reach Keel at localhost:8787, then complete normal pairing against this Hub."}</p></article>; })}</div>}{dialogOpen && <div className="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="machine-dialog-title"><div className="machine-dialog-card"><span className="eyebrow accent">NEW MACHINE</span><h3 id="machine-dialog-title">Provision a Keel worker</h3><label>Machine name<input autoFocus value={machineName} onChange={(event) => setMachineName(event.target.value)} placeholder="Worker one" /></label><fieldset><legend>Size</legend>{(["small", "medium", "large"] as const).map((preset) => <label className="preset-option" key={preset}><input type="radio" name="machine-preset" value={preset} checked={machinePreset === preset} onChange={() => setMachinePreset(preset)} /><span><strong>{titleCase(preset)}</strong><small>{preset === "small" ? "e2-medium · shared CPU · 4 GiB" : preset === "medium" ? "e2-standard-2 · 2 vCPUs · 8 GiB" : "e2-standard-4 · 4 vCPUs · 16 GiB"}</small></span></label>)}</fieldset><p className="fine-print">Running machines incur Compute charges. Stopped machines retain their persistent disk, which continues to cost money. Pairing and Keel configuration happen separately in Keel.</p><div className="hub-actions"><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!machineName.trim() || busy === "create"} onClick={onSubmit}>{busy === "create" ? "Provisioning…" : "Provision machine"} <span>→</span></button></div></div></div>}</section>;
 }
 
 function CopyableCode({value}: {value: string}) {
