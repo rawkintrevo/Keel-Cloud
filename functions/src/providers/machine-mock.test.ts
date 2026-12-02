@@ -1,7 +1,18 @@
 import {describe, expect, it} from "vitest";
 import {machinePresets} from "@keel-cloud/contracts";
 import {MockMachineProvider} from "./machine-mock.js";
-import {machineStartupScript} from "./machine-compute-engine.js";
+import {machineStartupScript, machineInstanceRequestId} from "./machine-compute-engine.js";
+
+describe("GCE provisioning request IDs", () => {
+  it("uses a separate stable UUID for instance creation across retries", () => {
+    const diskRequestId = "6e62df79-cad2-418d-91bd-1ca1e9d5cf90";
+    const instanceRequestId = machineInstanceRequestId(diskRequestId);
+    expect(instanceRequestId).not.toBe(diskRequestId);
+    expect(instanceRequestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(machineInstanceRequestId(diskRequestId)).toBe(instanceRequestId);
+    expect(machineInstanceRequestId("another-operation")).not.toBe(instanceRequestId);
+  });
+});
 
 describe("machine presets", () => {
   it("maps product sizes to fixed GCP machine types", () => {
