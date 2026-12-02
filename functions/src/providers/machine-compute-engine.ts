@@ -1,4 +1,5 @@
 import {GoogleAuth, Impersonated} from "google-auth-library";
+import {createHash} from "node:crypto";
 import type {
   ApprovedMachineSpec,
   OwnedMachineResource,
@@ -48,7 +49,9 @@ export class MachineComputeEngineProvider implements MachineProvider {
     resource.instanceNumericId = observation.instanceNumericId;
     await reportProgress(onProgress, "instance_created", resource);
     if (observation.observedState !== "stopped") {
-      const stopOperation = await this.instanceAction(resource, "stop", `${requestId}-stop`);
+      const stopId = createHash("sha256").update(`${requestId}-stop`).digest("hex");
+      const stopRequestId = `${stopId.slice(0, 8)}-${stopId.slice(8, 12)}-4${stopId.slice(13, 16)}-a${stopId.slice(17, 20)}-${stopId.slice(20, 32)}`;
+      const stopOperation = await this.instanceAction(resource, "stop", stopRequestId);
       await this.waitForOperationRef(stopOperation.ref);
     }
     const stopped = await this.observe(resource);
