@@ -1,0 +1,14 @@
+project_id        = "replace-me"
+region            = "us-central1"
+zone              = "us-central1-a"
+network_name      = "keel-cloud"
+hub_hostname      = "hub-replace-me.example.com"
+workspace_id      = "workspace-replace-me"
+hub_id            = "hub-replace-me"
+hub_instance_name = "keel-replace-me"
+hub_disk_name     = "keel-disk-replace-me"
+enable_hub_resources = false
+functions_service_account_id    = "keel-functions"
+provisioning_service_account_id = "keel-provisioner"
+enable_operational_alerts       = false
+notification_channels           = []

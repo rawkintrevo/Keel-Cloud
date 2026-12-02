@@ -1,0 +1,21 @@
+export const paths = {
+  user: (uid: string) => `users/${uid}`,
+  userMembership: (uid: string, workspaceId: string) => `users/${uid}/memberships/${workspaceId}`,
+  workspace: (workspaceId: string) => `workspaces/${workspaceId}`,
+  workspaceMember: (workspaceId: string, uid: string) => `workspaces/${workspaceId}/members/${uid}`,
+  workspaceHub: (workspaceId: string, hubId: string) => `workspaces/${workspaceId}/hubs/${hubId}`,
+  operation: (workspaceId: string, hubId: string, operationId: string) =>
+    `workspaces/${workspaceId}/hubs/${hubId}/operations/${operationId}`,
+  audit: (workspaceId: string, eventId: string) => `workspaces/${workspaceId}/audit/${eventId}`,
+  resource: (hubId: string) => `hubResources/${hubId}`,
+  policy: (workspaceId: string) => `workspacePolicies/${workspaceId}`,
+  usage: (workspaceId: string) => `workspaceUsage/${workspaceId}`,
+  invitation: (inviteId: string) => `invitations/${inviteId}`,
+  rateLimit: (key: string) => `rateLimits/${key}`,
+  receipt: (receiptId: string) => `commandReceipts/${receiptId}`,
+  outbox: (jobId: string) => `jobOutbox/${jobId}`,
+  platform: (key: string) => `platformConfig/${key}`,
+  platformUsage: () => "platformConfig/usage",
+  domainClaim: (hostname: string) => `domainClaims/${hostname}`,
+  resourceClaim: (claimId: string) => `resourceClaims/${claimId}`,
+};

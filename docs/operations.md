@@ -1,0 +1,163 @@
+# Operations runbook
+
+## Pinned upstream facts
+
+The integration was checked against Keel `v0.128.0` on 2026-12-01. Keel requires Node `22.19.0` or newer; the current control-plane toolchain requires Node `24.12.0` or newer because the deployed Firebase Admin dependency tree includes packages with that engine requirement. Deployed Cloud Functions use the Node `24` runtime. The independent Hub uses `keel hub` commands, keeps data in a separate Hub directory, defaults to loopback port `8790`, and exposes `/health` with `service: "pi-device-hub"`, `status: "ok"`, and `allowRegistration`. The supported setup commands are `hub install --https=off --allow-registration=true`, `hub status --json`, and `hub restart --allow-registration=false`; Linux boot without an interactive login requires systemd user-service linger. The upstream HTTPS gateway is installed by the VM retry service after the public DNS A record and ACME challenge are available.
+
+Keel source and deployment references:
+
+- https://github.com/xing-shuyin/keel/releases/tag/v0.128.0
+- https://github.com/xing-shuyin/keel/blob/v0.128.0/docs/device-center.md
+- https://github.com/xing-shuyin/keel/blob/v0.128.0/docs/device-center-deployment.md
+
+## Required configuration before live deployment
+
+Fill these outside source control:
+
+| Value | Why it is required |
+|---|---|
+| Firebase/GCP project | Hosting, Auth, Firestore, Functions and Compute ownership |
+| Billing account | VM, disk, static IP, snapshots, egress, Tasks and logs cost money; no monthly budget alert is configured by owner decision |
+| Dedicated zone/region and approved image | Capacity and allowlisted provisioning |
+| Hub hostname | Entered per Hub; DNS records are added manually in Squarespace or the relevant DNS provider |
+| Notification destination | Failed stop, stale operation and drift alerts |
+| Owner Google identity | Admin CLI bootstrap and invite acceptance |
+
+Do not use the default provider against a live project without these values. `.env.example` intentionally uses the mock provider. Automated provisioning does not require a Cloud DNS managed zone: the portal issues a per-Hub TXT challenge and shows the reserved static IP for a manual A record.
+
+## Current project state
+
+The configured Firebase project is `keel-mapache-tools-asdf` (`keel-mapache-tools`). Its default Firestore database is in `nam5`, with the default-deny rules and invitation index deployed. Billing is enabled, and the Compute Engine and Cloud DNS APIs are enabled. A Firebase Web app named `Keel Cloud web` exists with app ID `1:717059435546:web:5513b090ff75ef6b3875a3`.
+
+Hosting is live at `https://keel.mapache.tools` (Firebase's supplied URL is also available), with 15 active Gen 2 Functions and a one-minute scheduled reconciliation job. Live provisioning is enabled for the first controlled Hub. The control-plane Hub record `a7641fa8-8769-4a8a-952a-2095493f2f15` is `ready` with `desiredState=running`, `observedState=running`, `domainStatus=verified` and `registrationClosed=true`; its managed VM is `RUNNING`, its 30 GB persistent disk is `READY`, and its reserved static IP is `34.67.104.1`. The Hub hostname is `keel-hub.mapache.tools`; the existing `keel.mapache.tools` CNAME remains pointed at Firebase Hosting. The independent `mapache-keel-isolation` Hub `e586203a-fb96-4656-8439-b408c44e629e` is also `ready`, `desiredState=running`, `observedState=running`, DNS/TLS verified and registration-closed at `keel-hub-isolation.mapache.tools` with static IP `34.45.69.204`. Both Hubs pass `npm run test:live:smoke` with explicit live variables. DNS verification, protected owner setup, HTTPS certificate issuance and a portal start/stop cycle are complete. No `sudo` action is required for the repository or Firebase setup.
+
+## Firebase deploy
+
+```bash
+npm install
+npm run build
+cp .env.example .env.local       # fill VITE_FIREBASE_* and VITE_PUBLIC_APP_ORIGIN
+cp .env.example functions/.env  # set KEEL_PROVIDER and server-side GCP values
+firebase use <project-id>
+firebase deploy --only firestore,functions,hosting
+```
+
+Verify the already-configured Google sign-in provider and authorized Hosting domain, then enable App Check for production callable traffic after the first emulator verification. Functions use ADC/platform credentials. No static key is required.
+The dedicated network, IAM, and guest startup path are configured, so `KEEL_ENABLE_LIVE_PROVISIONING=true` is deployed for the first controlled Hub. The first Hub has already been created; its DNS, protected owner setup and HTTPS readiness are complete, and its Compute resources are retained across explicit owner-controlled stop/start operations. The VM is left running only when needed for live acceptance.
+
+The portal is hosted at `keel.mapache.tools`, whose Squarespace CNAME must remain pointed at Firebase Hosting. The first Hub uses `keel-hub.mapache.tools`; enter that hostname in the Hub card, click **Save domain**, add the displayed TXT challenge at `_keel-cloud.keel-hub.mapache.tools`, add A `keel-hub` → `34.67.104.1`, and choose **Verify DNS**. A custom portal domain is not a prerequisite for deploying or signing in to the portal.
+
+## Bootstrap and adopt
+
+The first membership is created by an operator, not by “first user wins” logic:
+
+```bash
+gcloud auth application-default login
+GCLOUD_PROJECT=<firebase-project-id> npm run admin:bootstrap --workspace functions -- --email <verified-google-email> --workspace <opaque-workspace-id> --name "Owner workspace"
+```
+
+The bootstrap CLI resolves the Firebase Auth UID server-side from that verified Google email after the owner signs in once; a UID can be supplied instead when already known.
+
+Adopt only a pre-provisioned, exclusively owned Hub after verifying its numeric Compute identity, labels, HTTPS certificate, disabled registration and data directory:
+
+```bash
+KEEL_PROVIDER=compute-engine npm run admin:adopt --workspace functions -- \
+  --workspace <workspace-id> --hub <opaque-hub-id> --instance <vm-name> \
+  --project <managed-project> --zone <zone> --url https://<hub-hostname> --ip <static-ip>
+```
+
+The CLI refuses non-HTTPS URLs (except local `mock://` tests). It never accepts shell text, image URLs, service accounts or arbitrary network configuration.
+
+## Explicit lifecycle controls
+
+Start has no duration and never schedules an automatic stop. Stop requires an acknowledgement because devices and active collaboration can be interrupted. The platform releases running quota only after observed Compute state is stopped. Emergency operator stop, after checking labels and the exact zone:
+
+```bash
+gcloud compute instances stop <instance-name> --zone=<zone>
+```
+
+Then run a portal refresh/reconciliation. Never stop an unlabeled or unrelated instance as compensation.
+
+The guest also installs a systemd lifecycle guard for the managed Hub. It runs the supported `keel hub stop` command before the Keel user manager is stopped, then flushes filesystems. This protects Hub data during a VM stop/reboot; it does not claim that remote-agent tasks are drained. The Google Compute Engine shutdown-script fallback is intentionally not used because it runs after the user manager and can race the service stop.
+
+## Remote task interruption and recovery
+
+An active remote-agent task is not guaranteed to drain when the Hub VM stops. In the December 2, 2026 acceptance drill, the paired device disconnected when the first Hub stopped; the task wrote no test side effect, and restarting the dedicated local Keel process recovered the lease as an interrupted task with the report `Execution safely halted on device process restart to prevent duplicate side effects.` The device then reconnected normally. Keep execution disabled after a bounded acceptance test unless an operator intentionally wants to run another task.
+
+Keel `0.128.0` can retain a canceled, terminal task with `cancelRequested=true` and `stopConfirmed=false` after this outage/restart sequence. The Hub then correctly refuses normal room deletion with `ACTIVE_TASKS`, even though the device has no active lease. Do not edit Hub JSON/WAL files by hand; leave the Bot disabled and preserve the evidence until an upstream fix or an approved maintenance procedure is available. This is distinct from the managed Hub's VM shutdown guard and is not evidence that a remote task was cleanly canceled.
+
+## Protected Keel owner setup
+
+During provisioning the Hub is `awaiting_owner_setup`, not ready. The startup script keeps the Hub service on loopback and does not expose raw port `8790`. An owner/admin starts the VM from the portal, then uses the generated IAP tunnel command:
+
+```bash
+gcloud compute ssh <instance-name> --project=<project-id> --zone=<zone> --tunnel-through-iap -- -N -L 18790:127.0.0.1:8790
+```
+
+Keep that tunnel open, browse to `http://127.0.0.1:18790`, and create the first Keel owner directly in the upstream UI. In a second terminal, close registration with:
+
+```bash
+gcloud compute ssh <instance-name> --project=<project-id> --zone=<zone> --tunnel-through-iap --command='sudo -u keel env HOME=/var/lib/keel-hub keel hub restart --allow-registration=false'
+```
+
+Return to the portal and choose **Verify owner setup**. The callable re-observes the managed VM and verifies the pinned HTTPS `/health` response reports closed registration before setting the workflow to `ready`. The owner password must never be entered into this portal, startup metadata, Firestore or logs. Before normal access, verify the public endpoint is HTTPS, registration is closed, `/health` identifies `pi-device-hub`, WebSocket upgrades work, and raw `8790`/SSH are not public.
+
+## Backups and restore
+
+Backup is explicit maintenance, not an implicit shutdown policy. For a running Hub, tell users the interruption window, stop/quiesce it, copy the entire Hub data directory and service configuration, then restore the previous running state. A stopped Hub may be backed up without changing desired state. Preserve permissions and the same upstream release; `device-hub.json` alone is insufficient because append-only logs contain the rest of the data.
+
+```bash
+KEEL_BACKUP_QUIESCED=YES sudo infra/scripts/backup-keel-hub.sh /var/lib/keel-hub /var/backups/keel-hub-YYYYMMDD
+sudo infra/scripts/restore-keel-hub.sh /var/backups/keel-hub-YYYYMMDD /var/lib/keel-hub keel
+```
+
+Restore first to an isolated VM with no competing writer, verify the service identity, accounts, pairings, history, TLS and `/health`, and only then use the backup for owner data. Do not delete an original disk during recovery.
+
+Run the local safety smoke before changing the backup wrappers:
+
+```bash
+npm run backup:smoke
+```
+
+This verifies checksum validation, restored content, non-empty destination rejection and the source-nesting guard. A real isolated-VM restore was also completed on December 2, 2026; its public DNS/TLS path remains separate because that isolation Hub is intentionally still pending DNS setup.
+
+## Recovery signals
+
+- `needs_attention` / ownership mismatch: block mutation and repair the private resource record; never reset to a blank Hub.
+- zonal start failure: retain the disk and hostname, surface capacity error, and choose an approved zone or retry after capacity is available.
+- health failure: show `running / unhealthy`; do not auto-stop or restart-loop.
+- failed stop: keep running/unknown state, alert, and use the exact-label emergency stop only after verification.
+- certificate expiry: renew through the supported Keel HTTPS gateway or approved external proxy before marking ready.
+- stuck owner setup: close the temporary registration window, preserve progress, and resume on the same disk.
+
+## Controlled Keel upgrades and rollback
+
+Upgrades are pinned, operator-run maintenance operations. Keep the Hub stopped or explicitly quiesced, create a complete backup, install one exact `keel-agent` version, restart with registration closed, and verify `keel hub status --json` plus the public health URL before declaring success. Keep the backup until the post-upgrade validation window is complete.
+
+```bash
+KEEL_UPGRADE_QUIESCED=YES \
+  PI_DEVICE_HUB_DATA_DIR=/var/lib/keel-hub \
+  KEEL_HEALTH_URL=https://<hub-hostname>/health \
+  sudo infra/scripts/upgrade-keel-hub.sh 0.128.1 /var/backups/keel-hub 0.128.0
+```
+
+If the new release fails validation, stop/quiesce the Hub and use the exact backup created by the upgrade. Rollback preserves the failed data directory under a timestamped quarantine path rather than deleting it, restores into an empty destination, reinstalls the original pinned release and verifies status before returning the Hub to service:
+
+```bash
+KEEL_ROLLBACK_CONFIRMED=YES KEEL_ROLLBACK_QUIESCED=YES \
+  PI_DEVICE_HUB_DATA_DIR=/var/lib/keel-hub \
+  sudo infra/scripts/rollback-keel-hub.sh \
+    /var/backups/keel-hub/keel-hub-before-0.128.1-<timestamp> 0.128.0
+```
+
+These scripts are locally syntax-checked but have not been run against a live Hub. Do not remove the quarantine or the original backup until accounts, pairings, history, TLS, `/health` and remote access have been verified.
+
+## Read-only live acceptance smoke
+
+For a configured project, run `npm run test:live:smoke` with explicit
+`KEEL_LIVE_PROJECT_ID`, `KEEL_LIVE_ZONE`, both managed instance names and both
+verified Hub hostnames. The check verifies the pinned Keel health contract,
+closed registration, certificate hostname coverage, public 80/443-only
+reachability, managed resource labels, the unprivileged guest service,
+persistent data mount, systemd linger and the IAP-only SSH firewall. It makes
+no lifecycle, Firestore or Hub configuration changes.

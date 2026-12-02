@@ -1,0 +1,61 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function activeMember(workspaceId) {
+      return signedIn() && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function memberRole(workspaceId) {
+      return get(/databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function adminMember(workspaceId) {
+      return activeMember(workspaceId) && (memberRole(workspaceId) == 'owner' || memberRole(workspaceId) == 'admin');
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+
+      match /memberships/{workspaceId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow write: if false;
+      }
+    }
+
+    match /workspaces/{workspaceId} {
+      allow read: if activeMember(workspaceId);
+      allow write: if false;
+
+      match /members/{uid} {
+        allow read: if activeMember(workspaceId) && (request.auth.uid == uid || adminMember(workspaceId));
+        allow write: if false;
+      }
+
+      match /hubs/{hubId} {
+        allow read: if activeMember(workspaceId);
+        allow write: if false;
+
+        match /operations/{operationId} {
+          allow read: if activeMember(workspaceId);
+          allow write: if false;
+        }
+      }
+
+      match /audit/{eventId} {
+        allow read: if adminMember(workspaceId);
+        allow write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

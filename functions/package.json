@@ -1,0 +1,41 @@
+{
+  "name": "functions",
+  "scripts": {
+    "lint": "eslint --ext .js,.ts src",
+    "build": "npm run build:ts && npm run bundle",
+    "build:ts": "tsc",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --format=cjs --target=node24 --outfile=lib/index.js --external:firebase-admin --external:firebase-functions --external:firebase-functions/* --external:google-auth-library",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "shell": "npm run build && firebase functions:shell",
+    "start": "npm run shell",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log",
+    "test": "vitest run",
+    "admin:bootstrap": "npm run build && node lib/cli/admin.js bootstrap",
+    "admin:adopt": "npm run build && node lib/cli/admin.js adopt",
+    "admin:reconcile": "npm run build && node lib/cli/admin.js reconcile"
+  },
+  "engines": {
+    "node": "24"
+  },
+  "main": "lib/index.js",
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.0.0",
+    "google-auth-library": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@keel-cloud/contracts": "file:../packages/contracts",
+    "@typescript-eslint/eslint-plugin": "^5.12.0",
+    "@typescript-eslint/parser": "^5.12.0",
+    "esbuild": "^0.25.0",
+    "eslint": "^8.9.0",
+    "eslint-config-google": "^0.14.0",
+    "eslint-plugin-import": "^2.25.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.4"
+  },
+  "private": true
+}
