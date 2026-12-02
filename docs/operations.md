@@ -179,3 +179,9 @@ gcloud compute ssh <machine-instance> --project <project> --zone <zone> --tunnel
 Open `http://127.0.0.1:8787` locally, choose the normal Keel device-center option to connect an existing Hub, enter the managed Hub URL, and complete approval in Keel. The tunnel command is an operational template; replace placeholders and verify the worker's exact instance name before use. Firebase workspace membership does not grant this GCP access automatically. Do not expose port `8787` publicly or widen IAP/OS Login permissions without a separately reviewed access feature.
 
 Stopping a worker can interrupt active work. The portal requires disruption acknowledgement. Worker data and pairing credentials remain on the persistent disk across stop/start; disks and reserved external resources can continue to incur charges while the VM is stopped. There is no user-facing delete or rebuild operation. If provisioning fails after a disk or VM exists, preserve the private resource record and reconcile it using ownership labels before any operator cleanup.
+
+## Web build configuration
+
+The Firebase initialization module is tracked source. Its values come from Vite environment variables, not generated TypeScript. Set the GitHub Actions repository secret `KEEL_WEB_ENV` to the production `VITE_*` lines shown in `.env.example`, with real Firebase web configuration, `VITE_USE_MOCK=false`, and `VITE_USE_FIREBASE_EMULATORS=false`. Both hosting workflows write this secret to ignored `.env.local` immediately before building. A missing secret fails the build explicitly.
+
+Vite embeds `VITE_*` values in the browser bundle. Only include public Firebase web configuration and client flags; never include service-account keys, provider credentials, or server secrets. PR previews use this configuration too and therefore target the configured Firebase backend.

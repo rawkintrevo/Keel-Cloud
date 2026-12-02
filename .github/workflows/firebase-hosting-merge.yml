@@ -26,6 +26,15 @@ jobs:
       - run: npm run test:emulator:machines
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Materialize production web configuration
+        env:
+          WEB_ENV: ${{ secrets.KEEL_WEB_ENV }}
+        run: |
+          if [ -z "$WEB_ENV" ]; then
+            echo "::error::Set KEEL_WEB_ENV to the production VITE_* environment configuration."
+            exit 1
+          fi
+          printf '%s\n' "$WEB_ENV" > .env.local
       - run: npm run build
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:

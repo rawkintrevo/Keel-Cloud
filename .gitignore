@@ -71,7 +71,8 @@ node_modules/
 .dataconnect
 
 # Workspace build output
-**/lib/
+/functions/lib/
+/packages/contracts/lib/
 **/dist/
 **/*.tsbuildinfo
 public/assets/
