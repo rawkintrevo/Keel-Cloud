@@ -85,3 +85,6 @@ playwright-report/
 *.tfstate.*
 *.tfvars
 *.tfplan
+
+# Local agent instructions
+AGENTS.md
