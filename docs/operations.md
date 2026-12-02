@@ -161,3 +161,21 @@ closed registration, certificate hostname coverage, public 80/443-only
 reachability, managed resource labels, the unprivileged guest service,
 persistent data mount, systemd linger and the IAP-only SSH firewall. It makes
 no lifecycle, Firestore or Hub configuration changes.
+
+## Managed worker machines
+
+The portal can provision GCP worker VMs from a Hub page when `KEEL_ENABLE_MACHINE_PROVISIONING=true`. Worker creation is separate from Hub provisioning and uses fixed product presets: Small (`e2-medium`, shared CPU, 4 GiB), Medium (`e2-standard-2`, 8 GiB), and Large (`e2-standard-4`, 16 GiB). Each worker has a 20 GiB boot disk and a retained 30 GiB balanced persistent data disk. The machine service account list is empty; the VM does not receive the provisioning identity.
+
+Workers install the pinned `keel-agent` release and run the main Keel web application on loopback port `8787` under the unprivileged `keel` user. The startup script refuses to start when the persistent disk is missing and does not reset the data directory. Worker ingress uses the IAP SSH source range and the `keel-machine` tag; the application port is not public. The existing Terraform SSH rule must include this tag before live workers are enabled.
+
+The portal reports infrastructure state only. A running worker is not considered paired or ready to execute. Pairing is completed manually in Keel using the normal “connect existing Hub” flow and the Hub URL shown in the machine instructions. The portal never receives pairing codes, Keel passwords, device credentials, model keys, skills, or execution permissions.
+
+For the first rollout, access to the unpaired worker UI requires an administrator-granted GCP IAP/OS Login path. After the worker is running, use the exact command supplied by the administrator for the selected project, zone, and instance:
+
+```text
+gcloud compute ssh <machine-instance> --project <project> --zone <zone> --tunnel-through-iap -- -N -L 8787:127.0.0.1:8787
+```
+
+Open `http://127.0.0.1:8787` locally, choose the normal Keel device-center option to connect an existing Hub, enter the managed Hub URL, and complete approval in Keel. The tunnel command is an operational template; replace placeholders and verify the worker's exact instance name before use. Firebase workspace membership does not grant this GCP access automatically. Do not expose port `8787` publicly or widen IAP/OS Login permissions without a separately reviewed access feature.
+
+Stopping a worker can interrupt active work. The portal requires disruption acknowledgement. Worker data and pairing credentials remain on the persistent disk across stop/start; disks and reserved external resources can continue to incur charges while the VM is stopped. There is no user-facing delete or rebuild operation. If provisioning fails after a disk or VM exists, preserve the private resource record and reconcile it using ownership labels before any operator cleanup.

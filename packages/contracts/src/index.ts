@@ -114,6 +114,32 @@ export const setHubDomainSchema = z.extend(hubRefSchema, {
 export const verifyHubDomainSchema = hubRefSchema;
 export const verifyHubSetupSchema = hubRefSchema;
 
+export const machinePresetIds = ["small", "medium", "large"] as const;
+export type MachinePresetId = (typeof machinePresetIds)[number];
+
+export const machinePresetSchema = z.enum(machinePresetIds);
+
+export const createMachineSchema = z.object({
+  workspaceId: opaqueIdSchema(),
+  hubId: opaqueIdSchema(),
+  name: trimmedText(1, 80),
+  presetId: machinePresetSchema,
+  requestId: requestIdSchema,
+});
+
+export const machineCommandSchema = z.extend(hubRefSchema, {
+  machineId: opaqueIdSchema(),
+  requestId: requestIdSchema,
+});
+
+export const startMachineSchema = machineCommandSchema;
+export const stopMachineSchema = z.extend(machineCommandSchema, {
+  acknowledgeDisruption: z.literal(true),
+});
+export const refreshMachineSchema = z.extend(hubRefSchema, {
+  machineId: opaqueIdSchema(),
+});
+
 export const inviteSchema = z.object({
   workspaceId: opaqueIdSchema(),
   email: normalizedEmailSchema,
@@ -224,6 +250,129 @@ export interface PlatformUsageDocument {
   provisionedHubs: number;
   reservedRunningHubs: number;
 }
+
+export interface MachinePresetDocument {
+  machineType: "e2-medium" | "e2-standard-2" | "e2-standard-4";
+  vcpus: number;
+  memoryGiB: number;
+  cpuDescription: string;
+}
+
+export interface MachineDocument {
+  workspaceId: string;
+  hubId: string;
+  name: string;
+  presetId: MachinePresetId;
+  machineType: MachinePresetDocument["machineType"];
+  desiredState: DesiredState;
+  observedState: ObservedState;
+  activeOperationId?: string;
+  runningReservation?: boolean;
+  generation: number;
+  keelRelease: string;
+  accessInstructions?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  lastCheckedAt?: unknown;
+  observationAgeSeconds?: number;
+  lastSafeError?: SafeError;
+}
+
+export type MachineOperationCommand = "create" | "start" | "stop" | "refresh";
+
+export interface MachineOperationDocument {
+  workspaceId: string;
+  hubId: string;
+  machineId: string;
+  command: MachineOperationCommand;
+  state: OperationState;
+  requestId: string;
+  actorUid: string;
+  generation: number;
+  correlationId: string;
+  providerOperationId?: string;
+  providerOperationResolved?: boolean;
+  safeError?: SafeError;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  completedAt?: unknown;
+}
+
+export interface MachinePolicyDocument {
+  maxMachines: number;
+  maxConcurrentRunningMachines: number;
+  allowedPresets: MachinePresetId[];
+}
+
+export interface MachineUsageDocument {
+  provisionedMachines: number;
+  reservedRunningMachines: number;
+}
+
+export interface OwnedMachineResource {
+  machineId: string;
+  workspaceId: string;
+  hubId: string;
+  provider: "mock" | "compute-engine";
+  projectId: string;
+  zone: string;
+  region: string;
+  instanceName: string;
+  instanceNumericId?: string;
+  bootDiskName?: string;
+  dataDiskName?: string;
+  canonicalUrl: string;
+  labels: Record<string, string>;
+  provisioningStep?: "boot_disk_created" | "data_disk_created" | "instance_created" | "stopped";
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ApprovedMachineSpec {
+  workspaceId: string;
+  hubId: string;
+  machineId: string;
+  name: string;
+  presetId: MachinePresetId;
+  machineType: MachinePresetDocument["machineType"];
+  projectId: string;
+  zone: string;
+  region: string;
+  image: string;
+  network: string;
+  subnetwork?: string;
+  hubUrl: string;
+  keelRelease: string;
+}
+
+export interface MachineProvisioningProgress {
+  step: OwnedMachineResource["provisioningStep"];
+  resource: OwnedMachineResource;
+}
+
+export interface MachineJobDocument {
+  workspaceId: string;
+  hubId: string;
+  machineId: string;
+  operationId: string;
+  command: MachineOperationCommand;
+  generation: number;
+  state: "pending" | "running" | "done" | "retry";
+  attempts: number;
+  leaseId?: string;
+  leaseUntil?: unknown;
+  availableAt?: unknown;
+  provisioningStep?: OwnedMachineResource["provisioningStep"];
+  lastSafeError?: SafeError;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export const machinePresets: Record<MachinePresetId, MachinePresetDocument> = {
+  small: {machineType: "e2-medium", vcpus: 2, memoryGiB: 4, cpuDescription: "Shared CPU; 2 visible vCPUs, approximately 1 sustained vCPU"},
+  medium: {machineType: "e2-standard-2", vcpus: 2, memoryGiB: 8, cpuDescription: "2 vCPUs"},
+  large: {machineType: "e2-standard-4", vcpus: 4, memoryGiB: 16, cpuDescription: "4 vCPUs"},
+};
 
 export interface ProviderOperationRef {
   provider: "mock" | "compute-engine";

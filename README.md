@@ -11,6 +11,7 @@ The repository now contains the deployed M0–M4 control-plane implementation an
 - Invitation acceptance/cancellation, workspace-scoped roles and durable rate limits, with structured lifecycle/audit logs and opt-in operational alert definitions.
 - Firestore tenant projections and default-deny rules. Client writes are not allowed.
 - Durable Firestore outbox with a mock provider, a Compute Engine REST provider, scheduled reconciliation and ownership-label checks. The deployed Compute path is enabled for the first controlled Hub acceptance; ordinary local tests make no billable calls.
+- Hub-page worker requisitioning contracts and lifecycle paths for GCP Small/Medium/Large machines, with mock coverage and a separate opt-in machine provisioning flag. Manual Keel pairing remains in Keel; the portal does not handle pairing credentials.
 - Admin ADC CLI for bootstrapping an owner/workspace and adopting a trusted pre-provisioned Hub.
 - Keel `v0.128.0` deployment assumptions and protected owner-setup, backup, TLS and recovery runbooks.
 

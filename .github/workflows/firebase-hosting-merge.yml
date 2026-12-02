@@ -23,6 +23,7 @@ jobs:
       - run: npm run test:emulator:services
       - run: npm run test:emulator:commands
       - run: npm run test:emulator:worker
+      - run: npm run test:emulator:machines
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: npm run build

@@ -48,4 +48,16 @@ test.describe("mock portal", () => {
     await expect(page.getByTitle("Refresh status")).toBeFocused();
     await expect(page.getByRole("navigation", {name: "Workspace navigation"})).toBeVisible();
   });
+
+  test("can provision and lifecycle a mock worker machine", async ({page}) => {
+    await page.goto("/");
+    await page.getByRole("button", {name: "Add machine"}).click();
+    await expect(page.getByRole("dialog", {name: "Provision a Keel worker"})).toBeVisible();
+    await page.getByLabel("Machine name").fill("Browser worker");
+    await page.getByLabel(/Medium/).check();
+    await page.getByRole("button", {name: /Provision machine/}).click();
+    await expect(page.getByText("Browser worker", {exact: true})).toBeVisible();
+    await page.getByRole("button", {name: "Start"}).last().click();
+    await expect(page.getByRole("button", {name: "Stop"}).last()).toBeVisible();
+  });
 });

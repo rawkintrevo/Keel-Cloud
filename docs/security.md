@@ -13,6 +13,7 @@ The main protections are:
 - transaction-scoped idempotency receipts, one active operation, quota reservations and generation fencing;
 - private resource metadata with workspace/hub labels and numeric identity checks before Compute mutations;
 - safe error projections, structured correlation IDs and no Keel passwords, pairing credentials, model keys or transcripts in Firestore;
+- worker machines receive no provisioning service account and keep Keel data/pairing credentials only on their retained persistent disk; the portal reports VM state but does not ingest pairing or execution credentials;
 - default-deny Firestore rules and no client writes;
 - HTTPS-only readiness verification with redirect rejection, DNS rebinding protection and a verified per-Hub hostname.
 

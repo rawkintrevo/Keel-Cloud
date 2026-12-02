@@ -48,6 +48,30 @@
   // ]
   "indexes": [
     {
+      "collectionGroup": "machineJobOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "state", "order": "ASCENDING"},
+        {"fieldPath": "createdAt", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "machineJobOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "state", "order": "ASCENDING"},
+        {"fieldPath": "availableAt", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "machineJobOutbox",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "state", "order": "ASCENDING"},
+        {"fieldPath": "leaseUntil", "order": "ASCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "invitations",
       "queryScope": "COLLECTION",
       "fields": [

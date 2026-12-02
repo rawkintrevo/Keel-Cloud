@@ -10,6 +10,7 @@ import {CONFIG} from "../config.js";
 import {computeHubResourceClaims, reserveResourceClaims} from "./resource-claims.js";
 import {auditInTransaction} from "../audit/write.js";
 import * as logger from "firebase-functions/logger";
+import {reconcileMachineJobs} from "./machine-worker.js";
 
 export async function processOutboxJob(jobId: string): Promise<void> {
   const jobRef = db.doc(paths.outbox(jobId));
@@ -115,7 +116,8 @@ export async function reconcileDueJobs(limit = 100): Promise<number> {
       // The job retains a safe retry state; the next scheduled reconciliation will retry it.
     }
   }
-  return processed + await reconcileManagedHubs(Math.max(0, limit - processed));
+  const machineProcessed = await reconcileMachineJobs(Math.max(0, limit - processed));
+  return processed + machineProcessed + await reconcileManagedHubs(Math.max(0, limit - processed - machineProcessed));
 }
 
 async function reconcileManagedHubs(limit: number): Promise<number> {

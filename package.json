@@ -21,6 +21,7 @@
     "test:emulator:services": "npm run build --workspace @keel-cloud/contracts && npm run build --workspace functions && firebase emulators:exec --project demo-keel-cloud --only firestore \"node tests/emulator/invitation-service-smoke.cjs\"",
     "test:emulator:commands": "npm run build --workspace @keel-cloud/contracts && npm run build --workspace functions && firebase emulators:exec --project demo-keel-cloud --only firestore \"node tests/emulator/command-service-smoke.cjs\"",
     "test:emulator:worker": "npm run build --workspace @keel-cloud/contracts && npm run build --workspace functions && KEEL_ENABLE_LIVE_PROVISIONING=true firebase emulators:exec --project demo-keel-cloud --only firestore \"node tests/emulator/worker-smoke.cjs\"",
+    "test:emulator:machines": "npm run build --workspace @keel-cloud/contracts && npm run build --workspace functions && firebase emulators:exec --project demo-keel-cloud --only firestore \"node tests/emulator/machine-smoke.cjs\"",
     "test:e2e": "playwright test",
     "test:live:smoke": "tests/live/keel-cloud-live-smoke.sh",
     "deploy": "npm run build && firebase deploy"

@@ -3,11 +3,12 @@ import type {User} from "firebase/auth";
 import {onAuthStateChanged, signInWithPopup, signOut} from "firebase/auth";
 import {collection, doc, limit, limitToLast, onSnapshot, orderBy, query} from "firebase/firestore";
 import {httpsCallable} from "firebase/functions";
-import type {AuditEventDocument, HubDocument, MembershipDocument, OperationDocument, WorkspaceDocument, WorkspacePolicyDocument} from "@keel-cloud/contracts";
+import type {AuditEventDocument, HubDocument, MachineDocument, MachineOperationDocument, MachinePresetId, MembershipDocument, OperationDocument, WorkspaceDocument, WorkspacePolicyDocument} from "@keel-cloud/contracts";
 import {firebaseAuth, firebaseConfigurationComplete, firebaseDb, firebaseFunctions, googleProvider} from "./lib/firebase";
 import "./styles.css";
 
 type HubView = HubDocument & {id: string; latestOperation?: OperationDocument};
+type MachineView = MachineDocument & {id: string; latestOperation?: MachineOperationDocument};
 type WorkspaceView = WorkspaceDocument & {id: string};
 type MemberView = MembershipDocument & {uid: string};
 type Tab = "overview" | "members" | "settings";
@@ -20,6 +21,7 @@ const demoHub: HubView = {
 const demoMember: MembershipDocument = {workspaceId: demoWorkspace.id, role: "owner", status: "active", email: "demo@example.com", displayName: "Demo owner"};
 const demoPolicy: WorkspacePolicyDocument = {maxHubs: 1, maxConcurrentRunningHubs: 1, allowedPresets: ["e2-small"]};
 const demoAuditEvents: Array<AuditEventDocument & {id: string}> = [{id: "demo-audit-1", actorUid: "demo-owner", action: "start", outcome: "accepted", correlationId: "demo-correlation-1"}];
+const demoMachines: MachineView[] = [];
 
 export default function App() {
   const demoMode = import.meta.env.VITE_USE_MOCK === "true";
@@ -29,6 +31,7 @@ export default function App() {
   const [membership, setMembership] = useState<MembershipDocument | null>(demoMode ? demoMember : null);
   const [members, setMembers] = useState<MemberView[]>(demoMode ? [{uid: "demo-owner", ...demoMember}] : []);
   const [hubs, setHubs] = useState<HubView[]>(demoMode ? [demoHub] : []);
+  const [machines, setMachines] = useState<MachineView[]>(demoMode ? demoMachines : []);
   const [tab, setTab] = useState<Tab>("overview");
   const [authReady, setAuthReady] = useState(demoMode);
   const [accessChecked, setAccessChecked] = useState(demoMode);
@@ -48,6 +51,10 @@ export default function App() {
   const [policy, setPolicy] = useState<WorkspacePolicyDocument | null>(demoMode ? demoPolicy : null);
   const [policyBusy, setPolicyBusy] = useState(false);
   const [auditEvents, setAuditEvents] = useState<Array<AuditEventDocument & {id: string}>>(demoMode ? demoAuditEvents : []);
+  const [machineDialogOpen, setMachineDialogOpen] = useState(false);
+  const [machineName, setMachineName] = useState("");
+  const [machinePreset, setMachinePreset] = useState<MachinePresetId>("small");
+  const [machineBusy, setMachineBusy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!firebaseAuth || demoMode || configurationError) return;
@@ -64,6 +71,7 @@ export default function App() {
     setWorkspace(null);
     setMembers([]);
     setHubs([]);
+    setMachines([]);
     setAuditEvents([]);
     setAccessNotice(null);
     if (!firebaseDb || !user) return;
@@ -82,6 +90,7 @@ export default function App() {
       stopCurrentMembership();
       stopMembers();
       stopHubs();
+      setMachines([]);
       stopAudit();
       if (!first) {
         setSelectedWorkspaceId(null);
@@ -89,6 +98,7 @@ export default function App() {
         setWorkspace(null);
         setMembers([]);
         setHubs([]);
+        setMachines([]);
         setAuditEvents([]);
         setAccessChecked(true);
         return;
@@ -100,11 +110,13 @@ export default function App() {
           stopWorkspace();
           stopMembers();
           stopHubs();
+          setMachines([]);
           stopAudit();
           setMembership(null);
           setWorkspace(null);
           setMembers([]);
           setHubs([]);
+          setMachines([]);
           setAuditEvents([]);
           setAccessChecked(true);
           return;
@@ -149,6 +161,7 @@ export default function App() {
       stopCurrentMembership();
       stopMembers();
       stopHubs();
+      setMachines([]);
       stopAudit();
     };
     }, [accessRetry, configurationError, demoMode, selectedWorkspaceId, user]);
@@ -168,6 +181,28 @@ export default function App() {
       setPolicy(result.data as WorkspacePolicyDocument);
     }).catch(() => setNotice("Workspace policy could not be loaded."));
   }, [configurationError, demoMode, workspace]);
+
+  useEffect(() => {
+    if (demoMode || configurationError || !firebaseDb || !workspace || !selectedHubId) return;
+    const machinesQuery = query(collection(firebaseDb, `workspaces/${workspace.id}/hubs/${selectedHubId}/machines`), orderBy("name"));
+    return onSnapshot(machinesQuery, (snapshot) => {
+      setMachines(snapshot.docs.map((item) => ({id: item.id, ...(item.data() as MachineDocument)})));
+    }, () => setNotice("Machine records could not be loaded."));
+  }, [configurationError, demoMode, selectedHubId, workspace]);
+
+  useEffect(() => {
+    if (demoMode || configurationError || !firebaseDb || !workspace || !selectedHubId || machines.length === 0) return;
+    const db = firebaseDb;
+    const stops = machines.map((machine) => onSnapshot(
+      query(collection(db, `workspaces/${workspace.id}/hubs/${selectedHubId}/machines/${machine.id}/operations`), orderBy("createdAt"), limitToLast(1)),
+      (snapshot) => {
+        const latest = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+        setMachines((items) => items.map((item) => item.id === machine.id ? {...item, latestOperation: latest ? latest.data() as MachineOperationDocument : undefined} : item));
+      },
+      () => setNotice("Machine operation status could not be loaded."),
+    ));
+    return () => stops.forEach((stop) => stop());
+  }, [configurationError, demoMode, machines.length, selectedHubId, workspace]);
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get("invite");
@@ -282,6 +317,53 @@ export default function App() {
     }
   }
 
+  async function createMachine() {
+    if (!currentHub || !machineName.trim()) return;
+    const name = machineName.trim();
+    setMachineBusy("create");
+    setMachineDialogOpen(false);
+    if (demoMode) {
+      const id = `demo-machine-${Date.now()}`;
+      setMachines((items) => [...items, {id, workspaceId: activeWorkspace.id, hubId: currentHub.id, name, presetId: machinePreset, machineType: machinePreset === "small" ? "e2-medium" : machinePreset === "medium" ? "e2-standard-2" : "e2-standard-4", desiredState: "stopped", observedState: "stopped", generation: 1, keelRelease: "0.128.0", lastCheckedAt: new Date(), observationAgeSeconds: 0}]);
+      setMachineName("");
+      setMachineBusy(null);
+      setNotice(`${name} was created in the local mock. Start it when you are ready to pair it in Keel.`);
+      return;
+    }
+    if (!firebaseFunctions) { setMachineBusy(null); return; }
+    try {
+      await httpsCallable(firebaseFunctions, "createMachine")({workspaceId: activeWorkspace.id, hubId: currentHub.id, name, presetId: machinePreset, requestId: crypto.randomUUID()});
+      setMachineName("");
+      setNotice("Machine provisioning accepted. The portal will show progress here; pairing remains a normal Keel action.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Machine provisioning was rejected.");
+    } finally {
+      setMachineBusy(null);
+    }
+  }
+
+  async function runMachineCommand(machine: MachineView, command: "start" | "stop" | "refresh") {
+    if (machineBusy) return;
+    if (command === "stop" && !window.confirm("Stop this machine? Active work may be interrupted.")) return;
+    setMachineBusy(`${machine.id}:${command}`);
+    if (demoMode) {
+      setMachines((items) => items.map((item) => item.id === machine.id ? {...item, desiredState: command === "start" ? "running" : command === "stop" ? "stopped" : item.desiredState, observedState: command === "refresh" ? item.observedState : command === "start" ? "running" : "stopped", lastCheckedAt: new Date(), observationAgeSeconds: 0} : item));
+      setNotice(command === "start" ? "Machine started. Open its Keel UI through the administrator-provided tunnel to pair it." : command === "stop" ? "Machine stopped. Its persistent data and pairing credentials are retained." : "Machine status refreshed.");
+      setMachineBusy(null);
+      return;
+    }
+    if (!firebaseFunctions) { setMachineBusy(null); return; }
+    try {
+      const functionName = command === "start" ? "startMachine" : command === "stop" ? "stopMachine" : "refreshMachineStatus";
+      await httpsCallable(firebaseFunctions, functionName)(command === "refresh" ? {workspaceId: activeWorkspace.id, hubId: currentHub?.id, machineId: machine.id} : {workspaceId: activeWorkspace.id, hubId: currentHub?.id, machineId: machine.id, requestId: crypto.randomUUID(), ...(command === "stop" ? {acknowledgeDisruption: true} : {})});
+      setNotice(`Machine ${command} accepted. Watch its operation status for completion.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The machine command was rejected.");
+    } finally {
+      setMachineBusy(null);
+    }
+  }
+
   async function savePolicy(nextPolicy: WorkspacePolicyDocument) {
     if (demoMode) {
       setPolicy(nextPolicy);
@@ -368,7 +450,7 @@ export default function App() {
       <main className="main-content">
         <header className="topbar"><div><span className="breadcrumb">WORKSPACE /</span><h1>{tab === "overview" ? "Hub control" : tab === "members" ? "Workspace members" : "Workspace settings"}</h1></div><div className="topbar-actions"><span className="environment-pill"><span className="pulse" />{demoMode ? "LOCAL MOCK" : "LIVE"}</span>{user && <div className="avatar">{(user.displayName ?? user.email ?? "U").slice(0, 1).toUpperCase()}</div>}</div></header>
         {notice && <div className="notice" role="status"><span>✦</span>{notice}<button aria-label="Dismiss" onClick={() => setNotice(null)}>×</button></div>}
-        {tab === "overview" && <Overview startBusy={startBusy} hub={currentHub} hubs={hubs} selectedHubId={currentHub?.id ?? ""} onSelectHub={setSelectedHubId} canOperate={canOperate} canManageDomain={canManageMembers} domainInput={domainInput} domainChanged={domainChanged} setDomainInput={setDomainInput} domainBusy={domainBusy} setupBusy={setupBusy} onSetDomain={setHubDomain} onVerifyDomain={verifyDomain} onVerifySetup={verifyHubSetup} canCreate={canManageMembers} onCommand={runCommand} onCreate={createHub} />}
+        {tab === "overview" && <Overview startBusy={startBusy} hub={currentHub} hubs={hubs} machines={machines} selectedHubId={currentHub?.id ?? ""} onSelectHub={setSelectedHubId} canOperate={canOperate} canManageDomain={canManageMembers} canManageMachines={canManageMembers} domainInput={domainInput} domainChanged={domainChanged} setDomainInput={setDomainInput} domainBusy={domainBusy} setupBusy={setupBusy} onSetDomain={setHubDomain} onVerifyDomain={verifyDomain} onVerifySetup={verifyHubSetup} canCreate={canManageMembers} onCommand={runCommand} onCreate={createHub} onCreateMachine={() => { setMachineName(""); setMachineDialogOpen(true); }} onMachineCommand={runMachineCommand} machineDialogOpen={machineDialogOpen} machineName={machineName} machinePreset={machinePreset} setMachineName={setMachineName} setMachinePreset={setMachinePreset} machineBusy={machineBusy} onSubmitMachine={createMachine} onCloseMachine={() => setMachineDialogOpen(false)} />}
         {tab === "members" && <Members members={members} canManage={canManageMembers} email={inviteEmail} role={inviteRole} lastInvite={lastInvite} setEmail={setInviteEmail} setRole={setInviteRole} onInvite={inviteMember} onCancelInvite={cancelLastInvite} onRevoke={revokeMember} />}
         {tab === "settings" && <Settings workspace={activeWorkspace} demoMode={demoMode} policy={policy ?? demoPolicy} auditEvents={auditEvents} canReadAudit={canManageMembers} editable={activeMembership.role === "owner"} busy={policyBusy} onSave={savePolicy} />}
       </main>
@@ -396,7 +478,7 @@ function ConfigurationError() {
   return <div className="login-page"><div className="login-card"><div className="brand centered"><span className="brand-mark">K</span><span>KEEL <em>CLOUD</em></span></div><div className="login-kicker">CONFIGURATION REQUIRED</div><h1>Firebase settings are missing.</h1><p>Set VITE_USE_MOCK=true for the local demo, or provide the Firebase web configuration and rebuild the portal for live use.</p><div className="login-foot"><span className="status-dot" />The portal did not fall back to demo-owner access</div></div></div>;
 }
 
-function Overview({startBusy, hub, hubs, selectedHubId, onSelectHub, canOperate, canManageDomain, domainInput, domainChanged, setDomainInput, domainBusy, setupBusy, onSetDomain, onVerifyDomain, onVerifySetup, canCreate, onCommand, onCreate}: {startBusy: boolean; hub?: HubView; hubs: HubView[]; selectedHubId: string; onSelectHub: (hubId: string) => void; canOperate: boolean; canManageDomain: boolean; domainInput: string; domainChanged: boolean; setDomainInput: (value: string) => void; domainBusy: boolean; setupBusy: boolean; onSetDomain: () => void; onVerifyDomain: () => void; onVerifySetup: () => void; canCreate: boolean; onCommand: (command: "start" | "stop" | "refresh") => void; onCreate: () => void}) {
+function Overview({startBusy, hub, hubs, machines, selectedHubId, onSelectHub, canOperate, canManageDomain, canManageMachines, domainInput, domainChanged, setDomainInput, domainBusy, setupBusy, onSetDomain, onVerifyDomain, onVerifySetup, canCreate, onCommand, onCreate, onCreateMachine, onMachineCommand, machineDialogOpen, machineName, machinePreset, setMachineName, setMachinePreset, machineBusy, onSubmitMachine, onCloseMachine}: {startBusy: boolean; hub?: HubView; hubs: HubView[]; machines: MachineView[]; selectedHubId: string; onSelectHub: (hubId: string) => void; canOperate: boolean; canManageDomain: boolean; canManageMachines: boolean; domainInput: string; domainChanged: boolean; setDomainInput: (value: string) => void; domainBusy: boolean; setupBusy: boolean; onSetDomain: () => void; onVerifyDomain: () => void; onVerifySetup: () => void; canCreate: boolean; onCommand: (command: "start" | "stop" | "refresh") => void; onCreate: () => void; onCreateMachine: () => void; onMachineCommand: (machine: MachineView, command: "start" | "stop" | "refresh") => void; machineDialogOpen: boolean; machineName: string; machinePreset: MachinePresetId; setMachineName: (value: string) => void; setMachinePreset: (value: MachinePresetId) => void; machineBusy: string | null; onSubmitMachine: () => void; onCloseMachine: () => void}) {
   if (!hub) return <section className="empty-state"><div className="empty-icon">◈</div><h2>No Hubs yet</h2><p>An owner or admin can provision the first isolated Keel Hub from the workspace.</p>{canCreate && <button className="primary-button" onClick={onCreate}>Provision first Hub <span>→</span></button>}</section>;
   const recent = isRecentObservation(hub.lastCheckedAt, hub.observationAgeSeconds);
   const operationPending = Boolean(hub.activeOperationId) || ["accepted", "dispatching", "submitted", "checking"].includes(hub.latestOperation?.state ?? "");
@@ -415,8 +497,13 @@ function Overview({startBusy, hub, hubs, selectedHubId, onSelectHub, canOperate,
     <section className="hero-row"><div><div className="eyebrow accent">MANAGED HUB</div><h2>{hub.name}</h2><p className="muted">One dedicated VM · {hub.presetId} · {hub.hostname ?? "Domain not assigned"}</p>{hubs.length > 1 && <label className="hub-selector">HUB<select value={selectedHubId} onChange={(event) => onSelectHub(event.target.value)}>{hubs.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</div><span className={`state-badge ${ready ? "ready" : running ? "warning" : "offline"}`}><span className="state-dot" />{ready ? "Ready" : domainPending ? "DNS setup pending" : setupRequired ? "Owner setup required" : hub.workflowState === "needs_attention" ? "Needs attention" : running ? "Running · checking" : hub.observedState === "stopping" ? "Stopping" : hub.observedState === "provisioning" || hub.observedState === "staging" || hub.observedState === "unknown" ? "Provisioning" : hub.observedState === "missing" ? "Missing" : hub.observedState === "error" ? "Error" : "Stopped"}</span></section>
     <section className="hub-card"><div className="hub-card-header"><div className="hub-identity"><div className="hub-glyph">◒</div><div><h3>{hub.name}</h3><a href={ready ? hub.canonicalUrl : undefined} onClick={(event) => !ready && event.preventDefault()} target="_blank" rel="noopener noreferrer" className={ready ? "hub-link" : "hub-link disabled"}>{hub.hostname ?? "Assign a domain to continue"}<span>↗</span></a></div></div><div className="hub-card-tools">{ready && hub.canonicalUrl && <CopyAddressButton value={hub.canonicalUrl} />}<button className="icon-button" title="Refresh status" onClick={() => onCommand("refresh")}>↻</button></div></div><div className="metrics"><Metric label="Observed VM" value={titleCase(hub.observedState)} tone={running ? "green" : "neutral"} /><Metric label="Hub readiness" value={titleCase(hub.readiness)} tone={ready ? "green" : "neutral"} /><Metric label="Last checked" value={formatTime(hub.lastCheckedAt)} tone="neutral" /><Metric label="Operation" value={pending ? "In progress" : "None"} tone={pending ? "amber" : "neutral"} /></div>{domainPending && <div className="setup-panel"><strong>Connect this Hub to a domain.</strong><DomainSetupInstructions instructions={hub.dnsInstructions ?? "Use a hostname you control, such as keel.mapache.tools. The portal can be deployed and used while DNS is pending."} />{canManageDomain && <div className="inline-form"><label className="sr-only" htmlFor="hub-domain">Hub hostname</label><input id="hub-domain" value={domainInput || hub.hostname || ""} onChange={(event) => setDomainInput(event.target.value)} placeholder="keel.mapache.tools" disabled={domainBusy} /><button className="primary-button" onClick={domainChanged ? onSetDomain : hub.hostname ? onVerifyDomain : onSetDomain} disabled={domainBusy || (!hub.hostname && !domainInput.trim())}>{domainChanged ? "Save domain" : hub.hostname ? "Verify DNS" : "Save domain"} <span>→</span></button></div>}</div>}{setupRequired && <div className="setup-panel"><strong>Protected owner setup is required.</strong><OwnerSetupInstructions instructions={hub.ownerSetupInstructions ?? "Create the first Keel owner through the protected upstream setup flow, close registration, then have an administrator verify the Hub before portal start is enabled."} /><button className="secondary-button" disabled={!canManageDomain || setupBusy || pending || !running} onClick={onVerifySetup}>{setupBusy ? "Verifying…" : "Verify owner setup"}</button></div>}<div className="hub-actions"><button className="primary-button" disabled={!canStart} aria-busy={startBusy} onClick={() => onCommand("start")}>{startBusy ? <><span className="spinner" aria-hidden="true" /> Starting…</> : <>{setupRequired ? "Start setup Hub" : "Start Hub"} <span>→</span></>}</button><button className="secondary-button" disabled={!canStop} onClick={() => onCommand("stop")}>{pending && !running ? "Stop / cancel" : "Stop Hub"}</button><button className="ghost-button" disabled={!ready || !hub.canonicalUrl} onClick={() => ready && hub.canonicalUrl && window.open(hub.canonicalUrl, "_blank", "noopener,noreferrer")}>Open Keel <span>↗</span></button></div></section>
     <div className="two-column"><section className="panel"><div className="panel-heading"><div><span className="eyebrow">LIFECYCLE</span><h3>On until stopped</h3></div><span className="mini-label">EXPLICIT CONTROL</span></div><p>This Hub stays running after you sign out or close this portal. Compute charges continue until an authorized member explicitly stops it.</p><div className="timeline"><TimelineItem label="Request" active={hub.desiredState === "running"} /><TimelineItem label="VM observed" active={running} /><TimelineItem label="Keel ready" active={ready} /></div></section><section className="panel"><div className="panel-heading"><div><span className="eyebrow">ACCESS</span><h3>Separate authentication</h3></div><span className="lock">⌑</span></div><p>Open Keel in a new tab and sign in with your Keel account. A workspace invite does not create or grant a Keel account.</p><div className="access-row"><span className="status-dot" />{ready ? "Canonical HTTPS verified" : "Waiting for verified readiness"}<span className="access-arrow">→</span></div></section></div>
+    <MachinesPanel machines={machines} canManage={canManageMachines} canOperate={canOperate} onCreate={onCreateMachine} onCommand={onMachineCommand} dialogOpen={machineDialogOpen} machineName={machineName} machinePreset={machinePreset} setMachineName={setMachineName} setMachinePreset={setMachinePreset} busy={machineBusy} onSubmit={onSubmitMachine} onClose={onCloseMachine} />
     {hub.lastSafeError && <div className="error-panel"><span className="error-icon">!</span><div><strong>{hub.lastSafeError.message}</strong><p>Correlation ID: {hub.lastSafeError.correlationId}</p></div></div>}
   </>;
+}
+
+function MachinesPanel({machines, canManage, canOperate, onCreate, onCommand, dialogOpen, machineName, machinePreset, setMachineName, setMachinePreset, busy, onSubmit, onClose}: {machines: MachineView[]; canManage: boolean; canOperate: boolean; onCreate: () => void; onCommand: (machine: MachineView, command: "start" | "stop" | "refresh") => void; dialogOpen: boolean; machineName: string; machinePreset: MachinePresetId; setMachineName: (value: string) => void; setMachinePreset: (value: MachinePresetId) => void; busy: string | null; onSubmit: () => void; onClose: () => void}) {
+  return <section className="panel machines-panel"><div className="panel-heading"><div><span className="eyebrow accent">MACHINES</span><h3>Keel workers</h3></div>{canManage && <button className="primary-button" onClick={onCreate}>Add machine <span>→</span></button>}</div><p className="muted">These GCP VMs run Keel and pair through its normal device flow. The portal controls infrastructure only; it does not configure accounts, skills, models, or pairing credentials.</p>{machines.length === 0 ? <div className="machine-empty"><strong>No machines yet</strong><span>Choose a fixed size to provision a persistent worker for this Hub.</span></div> : <div className="machine-list">{machines.map((machine) => { const pending = Boolean(machine.activeOperationId) || ["accepted", "dispatching", "submitted", "checking"].includes(machine.latestOperation?.state ?? ""); const running = machine.observedState === "running"; return <article className="machine-row" key={machine.id}><div className="machine-main"><div className="machine-icon">▦</div><div><strong>{machine.name}</strong><small>{titleCase(machine.presetId)} · {machine.machineType} · Keel {machine.keelRelease}</small></div></div><span className={`machine-state ${running ? "running" : pending ? "pending" : ""}`}>{pending ? "In progress" : titleCase(machine.observedState)}</span><div className="machine-actions"><button className="icon-button" title={`Refresh ${machine.name}`} disabled={Boolean(busy)} onClick={() => onCommand(machine, "refresh")}>↻</button>{running ? <button className="secondary-button" disabled={!canOperate || pending || Boolean(busy)} onClick={() => onCommand(machine, "stop")}>Stop</button> : <button className="secondary-button" disabled={!canOperate || pending || Boolean(busy)} onClick={() => onCommand(machine, "start")}>Start</button>}</div>{machine.lastSafeError && <p className="machine-error">{machine.lastSafeError.message}</p>}<p className="machine-access">{machine.accessInstructions ?? "Use the administrator-provided IAP tunnel to reach Keel at localhost:8787, then complete normal pairing against this Hub."}</p></article>; })}</div>}{dialogOpen && <div className="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="machine-dialog-title"><div className="machine-dialog-card"><span className="eyebrow accent">NEW MACHINE</span><h3 id="machine-dialog-title">Provision a Keel worker</h3><label>Machine name<input autoFocus value={machineName} onChange={(event) => setMachineName(event.target.value)} placeholder="Worker one" /></label><fieldset><legend>Size</legend>{(["small", "medium", "large"] as const).map((preset) => <label className="preset-option" key={preset}><input type="radio" name="machine-preset" value={preset} checked={machinePreset === preset} onChange={() => setMachinePreset(preset)} /><span><strong>{titleCase(preset)}</strong><small>{preset === "small" ? "e2-medium · shared CPU · 4 GiB" : preset === "medium" ? "e2-standard-2 · 2 vCPUs · 8 GiB" : "e2-standard-4 · 4 vCPUs · 16 GiB"}</small></span></label>)}</fieldset><p className="fine-print">Running machines incur Compute charges. Stopped machines retain their persistent disk, which continues to cost money. Pairing and Keel configuration happen separately in Keel.</p><div className="hub-actions"><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!machineName.trim() || busy === "create"} onClick={onSubmit}>{busy === "create" ? "Provisioning…" : "Provision machine"} <span>→</span></button></div></div></div>}</section>;
 }
 
 function CopyableCode({value}: {value: string}) {

@@ -102,7 +102,7 @@ resource "google_compute_firewall" "ssh_iap" {
     ports    = ["22"]
   }
   source_ranges = ["35.235.240.0/20"]
-  target_tags   = ["keel-hub"]
+  target_tags   = ["keel-hub", "keel-machine"]
 }
 
 resource "google_compute_address" "hub" {

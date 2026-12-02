@@ -15,6 +15,9 @@ flowchart LR
   W --> G[Compute Engine API]
   G --> V[Dedicated Keel VM]
   B -->|new HTTPS tab| V
+  B -->|Hub page: request worker| C
+  C --> M[Managed worker VM]
+  M -->|normal manual pairing| V
 ```
 
 ## Tenant model
@@ -28,6 +31,8 @@ Firestore rules are default-deny. Members can read their own safe profile/member
 Each lifecycle command runs in a Firestore transaction. It creates an operation and deterministic outbox intent together, increments a fencing generation, records desired state, and reserves running quota for start. The outbox worker revalidates generation, desired state, ownership and resource identity before every provider side effect. Provider acceptance is not readiness: a Hub is ready only after the pinned release health contract (`/health`, `service: pi-device-hub`, `status: ok`) succeeds over the server-owned HTTPS origin.
 
 The scheduled reconciler retries missed/failed outbox work, observes external console changes and leaves unresolved state visible as an actionable error. It never auto-stops a running Hub, never recreates a missing VM, and never deletes a disk that may contain data. A stopped Hub keeps its disk, stable hostname and resource identity.
+
+Managed worker machines have a separate Firestore projection, private provider resource, quota counters, outbox and lifecycle worker. A worker's infrastructure state is independent from Hub readiness. The portal does not receive pairing credentials or report Keel pairing state; the user completes normal Keel pairing through the worker's loopback UI over an administrator-granted IAP tunnel.
 
 ## Provisioning phases
 

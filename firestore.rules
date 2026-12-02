@@ -42,6 +42,16 @@ service cloud.firestore {
         allow read: if activeMember(workspaceId);
         allow write: if false;
 
+        match /machines/{machineId} {
+          allow read: if activeMember(workspaceId);
+          allow write: if false;
+
+          match /operations/{operationId} {
+            allow read: if activeMember(workspaceId);
+            allow write: if false;
+          }
+        }
+
         match /operations/{operationId} {
           allow read: if activeMember(workspaceId);
           allow write: if false;

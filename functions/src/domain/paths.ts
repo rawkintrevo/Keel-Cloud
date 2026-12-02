@@ -4,18 +4,27 @@ export const paths = {
   workspace: (workspaceId: string) => `workspaces/${workspaceId}`,
   workspaceMember: (workspaceId: string, uid: string) => `workspaces/${workspaceId}/members/${uid}`,
   workspaceHub: (workspaceId: string, hubId: string) => `workspaces/${workspaceId}/hubs/${hubId}`,
+  workspaceMachine: (workspaceId: string, hubId: string, machineId: string) =>
+    `workspaces/${workspaceId}/hubs/${hubId}/machines/${machineId}`,
   operation: (workspaceId: string, hubId: string, operationId: string) =>
     `workspaces/${workspaceId}/hubs/${hubId}/operations/${operationId}`,
+  machineOperation: (workspaceId: string, hubId: string, machineId: string, operationId: string) =>
+    `workspaces/${workspaceId}/hubs/${hubId}/machines/${machineId}/operations/${operationId}`,
   audit: (workspaceId: string, eventId: string) => `workspaces/${workspaceId}/audit/${eventId}`,
   resource: (hubId: string) => `hubResources/${hubId}`,
+  machineResource: (machineId: string) => `machineResources/${machineId}`,
   policy: (workspaceId: string) => `workspacePolicies/${workspaceId}`,
   usage: (workspaceId: string) => `workspaceUsage/${workspaceId}`,
+  machinePolicy: (workspaceId: string) => `workspaceMachinePolicies/${workspaceId}`,
+  machineUsage: (workspaceId: string) => `workspaceMachineUsage/${workspaceId}`,
   invitation: (inviteId: string) => `invitations/${inviteId}`,
   rateLimit: (key: string) => `rateLimits/${key}`,
   receipt: (receiptId: string) => `commandReceipts/${receiptId}`,
   outbox: (jobId: string) => `jobOutbox/${jobId}`,
+  machineOutbox: (jobId: string) => `machineJobOutbox/${jobId}`,
   platform: (key: string) => `platformConfig/${key}`,
   platformUsage: () => "platformConfig/usage",
+  platformMachineUsage: () => "platformConfig/machineUsage",
   domainClaim: (hostname: string) => `domainClaims/${hostname}`,
   resourceClaim: (claimId: string) => `resourceClaims/${claimId}`,
 };

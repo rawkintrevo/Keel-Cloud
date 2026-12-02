@@ -17,6 +17,10 @@ import {
   stopHubSchema,
   updateWorkspacePolicySchema,
   workspacePolicySchema,
+  createMachineSchema,
+  startMachineSchema,
+  stopMachineSchema,
+  refreshMachineSchema,
 } from "@keel-cloud/contracts";
 import {requirePrincipal} from "./auth/principal.js";
 import {AppError, safeMessage} from "./domain/errors.js";
@@ -26,6 +30,8 @@ import {verifyHubSetup} from "./services/setup.js";
 import {acceptInvitation, cancelInvitation, createInvitation as createInvitationService, revokeMember} from "./services/invitations.js";
 import {reconcileDueJobs} from "./services/worker.js";
 import {getWorkspacePolicy, updateWorkspacePolicy} from "./services/policy.js";
+import {acceptCreateMachine, acceptMachineRefresh, acceptMachineStartStop} from "./services/machine-commands.js";
+import {processMachineJob} from "./services/machine-worker.js";
 
 const functionServiceAccount = process.env.KEEL_FUNCTION_SERVICE_ACCOUNT ??
   (process.env.GCLOUD_PROJECT === "keel-mapache-tools-asdf" ? "keel-functions@keel-mapache-tools-asdf.iam.gserviceaccount.com" : undefined);
@@ -129,6 +135,22 @@ export const cancelInvitationCall = onCall(callableOptions, async (request) => {
   });
 });
 
+export const createMachine = onCall(callableOptions, async (request) => {
+  return callSafely(() => acceptCreateMachine(requirePrincipal(request), parse(createMachineSchema, request.data)));
+});
+
+export const startMachine = onCall(callableOptions, async (request) => {
+  return callSafely(() => acceptMachineStartStop(requirePrincipal(request), {...parse(startMachineSchema, request.data), action: "start"}));
+});
+
+export const stopMachine = onCall(callableOptions, async (request) => {
+  return callSafely(() => acceptMachineStartStop(requirePrincipal(request), {...parse(stopMachineSchema, request.data), action: "stop"}));
+});
+
+export const refreshMachineStatus = onCall(callableOptions, async (request) => {
+  return callSafely(() => acceptMachineRefresh(requirePrincipal(request), parse(refreshMachineSchema, request.data)));
+});
+
 export const processLifecycleTask = onTaskDispatched({
   timeoutSeconds: 540,
   retryConfig: {maxAttempts: 5, maxBackoffSeconds: 300, maxDoublings: 5, maxRetrySeconds: 900},
@@ -136,6 +158,14 @@ export const processLifecycleTask = onTaskDispatched({
 }, async (request) => {
   const {processOutboxJob} = await import("./services/worker.js");
   await processOutboxJob(request.data.jobId);
+});
+
+export const processMachineLifecycleTask = onTaskDispatched({
+  timeoutSeconds: 540,
+  retryConfig: {maxAttempts: 5, maxBackoffSeconds: 300, maxDoublings: 5, maxRetrySeconds: 900},
+  rateLimits: {maxConcurrentDispatches: 10},
+}, async (request) => {
+  await processMachineJob(request.data.jobId);
 });
 
 export const reconcileLifecycle = onSchedule({schedule: "every 1 minutes", timeZone: "Etc/UTC", timeoutSeconds: 540}, async () => {
