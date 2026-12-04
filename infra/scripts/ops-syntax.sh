@@ -7,6 +7,7 @@ scripts=(
   restore-keel-hub.sh
   upgrade-keel-hub.sh
   rollback-keel-hub.sh
+  build-keel-persistence.sh
   keel-startup.sh
 )
 
