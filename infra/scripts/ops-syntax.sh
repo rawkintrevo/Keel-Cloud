@@ -8,6 +8,7 @@ scripts=(
   upgrade-keel-hub.sh
   rollback-keel-hub.sh
   build-keel-persistence.sh
+  create-local-vm.sh
   keel-startup.sh
 )
 

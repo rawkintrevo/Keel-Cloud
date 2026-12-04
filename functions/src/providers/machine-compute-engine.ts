@@ -7,6 +7,8 @@ import type {
   ProviderOperation,
   ProviderOperationRef,
 } from "@keel-cloud/contracts";
+import {machineStartupScript} from "./machine-startup.js";
+export {machineStartupScript} from "./machine-startup.js";
 import {CONFIG} from "../config.js";
 import {mapProviderState} from "../domain/lifecycle.js";
 import type {MachineProvider, MachineProvisioningProgressHandler} from "./machine-provider.js";
@@ -127,7 +129,7 @@ export class MachineComputeEngineProvider implements MachineProvider {
           {boot: false, autoDelete: false, deviceName: "keel-machine-data", source: `zones/${spec.zone}/disks/${resource.dataDiskName}`},
         ],
         networkInterfaces: [{network: `global/networks/${spec.network}`, ...(spec.subnetwork ? {subnetwork: spec.subnetwork.includes("/") ? spec.subnetwork : `regions/${spec.region}/subnetworks/${spec.subnetwork}`} : {}), accessConfigs: [{name: "External NAT", type: "ONE_TO_ONE_NAT"}]}],
-        metadata: {items: [{key: "enable-oslogin", value: "TRUE"}, {key: "startup-script", value: machineStartupScript(spec, resource.dataDiskName ?? "")}]},
+        metadata: {items: [{key: "enable-oslogin", value: "TRUE"}, {key: "startup-script", value: machineStartupScript(spec)}]},
       });
       await this.waitForOperation(operation, resource.projectId, resource.zone);
     } catch (error) {
@@ -179,51 +181,6 @@ export class MachineComputeEngineProvider implements MachineProvider {
   }
 }
 
-export function machineStartupScript(spec: ApprovedMachineSpec, dataDiskName: string): string {
-  const release = JSON.stringify(spec.keelRelease);
-  return `#!/usr/bin/env bash
-set -euo pipefail
-DATA_DIR=/var/lib/keel-machine
-DATA_DEVICE=/dev/disk/by-id/google-${dataDiskName}
-if ! id keel >/dev/null 2>&1; then useradd --system --home-dir "$DATA_DIR" --create-home keel; fi
-for attempt in $(seq 1 60); do [ -b "$DATA_DEVICE" ] && break; sleep 2; done
-if [ ! -b "$DATA_DEVICE" ]; then echo "Keel Cloud: persistent machine disk is missing; refusing to start" >&2; exit 1; fi
-if ! blkid "$DATA_DEVICE" >/dev/null 2>&1; then mkfs.ext4 -F "$DATA_DEVICE"; fi
-install -d "$DATA_DIR"
-DATA_UUID=$(blkid -s UUID -o value "$DATA_DEVICE")
-grep -q " $DATA_DIR ext4 " /etc/fstab || echo "UUID=$DATA_UUID $DATA_DIR ext4 defaults 0 2" >> /etc/fstab
-mountpoint -q "$DATA_DIR" || mount "$DATA_DIR"
-chown -R keel:keel "$DATA_DIR"
-if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then apt-get update; apt-get install -y ca-certificates curl; curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; apt-get install -y nodejs; fi
-if ! command -v keel >/dev/null 2>&1; then npm install --global --ignore-scripts "keel-agent@${release}"; fi
-ln -sf "$(command -v keel)" /usr/local/bin/keel-cloud-app
-cat >/etc/systemd/system/keel-cloud-machine.service <<'UNIT'
-[Unit]
-Description=Keel Cloud managed machine
-After=network-online.target local-fs.target
-Wants=network-online.target
-RequiresMountsFor=/var/lib/keel-machine
-
-[Service]
-Type=simple
-User=keel
-Group=keel
-WorkingDirectory=/var/lib/keel-machine
-Environment=HOME=/var/lib/keel-machine
-Environment=PI_WEB_DATA_DIR=/var/lib/keel-machine
-ExecStart=/usr/local/bin/keel-cloud-app /var/lib/keel-machine --host 127.0.0.1 --port 8787
-Restart=on-failure
-RestartSec=5
-NoNewPrivileges=true
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-systemctl daemon-reload
-systemctl enable --now keel-cloud-machine.service
-`;
-}
 
 async function reportProgress(onProgress: MachineProvisioningProgressHandler | undefined, step: OwnedMachineResource["provisioningStep"], resource: OwnedMachineResource): Promise<void> {
   if (!onProgress || !step) return;

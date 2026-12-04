@@ -189,3 +189,54 @@ Vite embeds `VITE_*` values in the browser bundle. Only include public Firebase 
 ## Device UI persistence fix
 
 Issue #7 is implemented in the Keel runtime fork. See [the pinned artifact build and validation gate](keel-device-persistence.md). Merging the Cloud integration does not deploy the fix; both Hub and device runtimes require the reviewed artifact or a future upstream release.
+
+## Worker Pi bootstrap and package configuration (#8)
+
+GCP startup metadata and `infra/scripts/create-local-vm.sh` now use the same renderer, `functions/src/providers/machine-startup.ts`. The local helper creates an Ubuntu 24.04 libvirt VM and renders the script from current compiled sources; it is an explicit provisioning command, not part of tests. The GCP disk is addressed by its attached device name `keel-machine-data`. Local mode (`KEEL_DISK_MODE=local`) uses the VM filesystem and does not format or probe an attached data disk.
+
+Both modes bind the persistent `/var/lib/keel-machine` directory at `/home/keel`, set the `keel` account's login shell to Bash, and seed missing shell profiles without replacing existing ones. Ubuntu's seeded `.profile` includes `$HOME/.local/bin`; customized profiles must retain that path. Systemd and setup scripts receive the path explicitly and do not rely on `.profile`.
+
+The sequence is:
+
+1. Prepare storage and the `keel` account/home.
+2. Stop and disable any existing machine service for the duration of setup. Install/validate Node >=22.19 and npm, then Keel using the existing release setting.
+3. Complete native `node-pty` compatibility setup if required. This is separate from Pi packages and application configuration. The local `fix-keel-x11-input.py` workaround is not invoked by this bootstrap and is not assumed to apply to other Keel releases.
+4. Install Pi as `keel` through the owner-requested `curl -fsSL https://pi.dev/install.sh | sh`, with `pipefail` and no controlling terminal. Verify `/home/keel/.local/bin/pi --version`.
+5. Install the maintained package list through Pi's own installer, then run the initial-configuration hook.
+6. Write the systemd unit and enable/start `keel-cloud-machine.service` only after all required steps succeed.
+
+The Pi installer was inspected on December 4, 2026: it requires Node >=22.19, defaults to a managed installation under `$HOME/.pi/agent/install`, selects a writable user bin directory from PATH, and can prompt through `/dev/tty`. Setup provides `/home/keel/.local/bin` first and uses `setsid --wait` to avoid that prompt during interactive reruns. No root home or root npm configuration is inherited. The installer currently resolves the latest Pi release on first install; the isolated installation check installed Pi 1.8.0. This is not a fixed-version Pi rollout.
+
+### Packages and reruns
+
+Edit `MACHINE_PI_PACKAGES` in `functions/src/providers/machine-pi-setup.ts` to add a package (`id`, confirmed `source`, `revision`). The initial entry runs **`pi install npm:pi-web-access`**, recovered from the owner's `pi-code-fun/build-glue/setup.sh` and the demand/launch combine setup scripts. It was also executed successfully in an isolated test home; existing custom settings and the auth file survived installation and reruns.
+
+The emitted scripts live at `/usr/local/lib/keel-cloud/pi-runtime.sh` and `pi-packages.sh`, so generated startup metadata and Firebase bundles need no extra untracked asset files. Setup runs them under `keel` with a clean environment and persistent home. A working user-local Pi is verified and retained on rerun; it is not automatically updated or reinstalled. Package completion markers live in `~keel/.local/state/keel-cloud/pi-packages/<id>.<revision>` and are created only after success. Completed entries are skipped, preserving later user package/config changes. To intentionally reinstall/update a managed entry, bump its revision in a reviewed change or remove its marker inside the guest and rerun package setup as `keel`. An unversioned source resolves the current package on that explicit reinstall; ordinary VM boots do not update it.
+
+Pi manages its own `~keel/.pi/agent/settings.json` merge; bootstrap does not replace settings, authentication files or pairing data. A deleted marker requests another Pi install, while a removed package with a retained marker is treated as a deliberate user customization.
+
+### Initial defaults versus explicit configuration updates
+
+`functions/src/providers/machine-initial-configuration.ts` emits `/usr/local/lib/keel-cloud/initial-configuration.sh`. It creates `~keel/.config/keel-cloud/initial-config.sh` only if absent. That user-owned hook is initially a no-op and runs once, after packages and before service start; success is marked in `~keel/.local/state/keel-cloud/initial-config-v1.done`. A failed hook leaves no marker and stops bootstrap. Put idempotent, create-if-missing defaults in the hook; do not replace user configuration wholesale.
+
+Editing a completed hook does not implicitly change settings on reboot. To explicitly apply it again within the guest:
+
+```sh
+sudo -iu keel bash /usr/local/lib/keel-cloud/initial-configuration.sh --update
+```
+
+For a configuration update that needs a service restart, perform that restart separately after checking the result. Full automated Keel configuration is deferred; this issue establishes the hook, not a new config authority.
+
+Systemd optionally reads `/home/keel/.config/keel-cloud/service.env`. When needed, deliver this file separately inside the guest (for example over its authenticated SSH connection), owned by `keel:keel` with mode `0600`. Use systemd `KEY=value` syntax, not shell commands. Do not override bootstrap's HOME, PATH or data-directory settings. Never embed credential values in generated startup scripts/cloud metadata, package entries, source control or logs. No credential injection is implemented here.
+
+### Checks and local operation
+
+Unit tests execute the generated shell sections in temporary directories: both disk modes, persistent profile preservation, package/configuration reruns and failures, and stopping before service enablement when package/configuration fails. The real Pi installer and `pi-web-access` command were also run twice in an isolated home without changing the host user's Pi configuration. No GCP or libvirt VM was created for validation.
+
+For an explicitly requested local VM:
+
+```sh
+infra/scripts/create-local-vm.sh my-keel-worker
+```
+
+After connecting to the created guest, wait for `sudo cloud-init status --wait`, then check `sudo systemctl is-active keel-cloud-machine` and `sudo -iu keel pi --version`. GCP startup logs and local `/var/log/cloud-init-output.log` expose setup failures. Reruns intentionally keep the service disabled if a required step fails; fix the error and rerun bootstrap before starting it. Chrome/desktop installation is not part of this change; #9 must handle its browser prerequisite explicitly.
