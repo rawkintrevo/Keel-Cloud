@@ -1,5 +1,5 @@
 import {createServer} from "node:http";
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawn, spawnSync} from "node:child_process";
@@ -76,6 +76,59 @@ describe("VM-local Google MCP token helper", () => {
     expect(requests).toBe(1);
     const access = JSON.parse(readFileSync(join(root, "google-mcp-access-token.json"), "utf8"));
     expect(access.access_token).toBe("short-lived");
+    expect(statSync(join(root, "google-mcp-access-token.json")).mode & 0o777).toBe(0o600);
+  });
+
+  it("renews a token for a running MCP child and retains credentials on failed revocation", async () => {
+    const {root, script} = fixture();
+    writeFileSync(join(root, "google-oauth-client.json"), JSON.stringify({installed: {client_id: "client"}}), {mode: 0o600});
+    writeFileSync(join(root, "google-mcp-credentials.json"), JSON.stringify({refresh_token: "refresh"}), {mode: 0o600});
+    let requests = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      if (request.url === "/revoke") {
+        response.writeHead(503); response.end(); return;
+      }
+      requests++;
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({access_token: "token-" + requests, expires_in: 3600}));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no address");
+    const env = {...process.env, KEEL_GOOGLE_MCP_CONFIG_DIR: root,
+      KEEL_GOOGLE_MCP_TOKEN_URL: `http://127.0.0.1:${address.port}/token`,
+      KEEL_GOOGLE_MCP_REVOCATION_URL: `http://127.0.0.1:${address.port}/revoke`};
+    const childScript = join(root, "mcp.mjs");
+    writeFileSync(childScript, `import http from 'node:http';
+import assert from 'node:assert/strict';
+assert.equal(process.env.GOOGLE_MCP_ACCESS_TOKEN, 'token-1');
+const result = await new Promise((resolve, reject) => {
+  const request = http.request({socketPath: process.env.GOOGLE_MCP_TOKEN_SOCKET, path: '/google/token', method: 'POST'}, response => {
+    let body = ''; response.on('data', chunk => body += chunk); response.on('end', () => resolve(JSON.parse(body)));
+  }); request.on('error', reject); request.end();
+});
+assert.equal(result.accessToken, 'token-2');
+`);
+    const invoke = (args: string[]) => new Promise<{code: number | null; stderr: string}>((resolve) => {
+      const child = spawn(process.execPath, [script, ...args], {env});
+      let stderr = "";
+      child.stderr.on("data", (chunk) => stderr += chunk);
+      child.on("close", (code) => resolve({code, stderr}));
+    });
+    try {
+      const result = await invoke(["exec", "--", process.execPath, childScript]);
+      expect(result.code, result.stderr).toBe(0);
+      expect(requests).toBe(2);
+      const revoke = await invoke(["disconnect", "--revoke"]);
+      expect(revoke.code).toBe(1);
+      expect(revoke.stderr).toContain("revocation failed");
+      expect(existsSync(join(root, "google-mcp-credentials.json"))).toBe(true);
+      expect((await invoke(["disconnect"])).code).toBe(0);
+      expect(existsSync(join(root, "google-mcp-credentials.json"))).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("rejects an OAuth callback with a mismatched state", async () => {

@@ -244,6 +244,10 @@ sudo -iu keel node /usr/local/lib/keel-cloud/google-mcp-token.mjs disconnect --r
 
 Point an existing Google Workspace MCP server at the helper with a wrapper entry in the user's Pi/Keel MCP configuration. Replace the command and arguments below with the MCP server already installed in the VM:
 
+Continuous renewal requires the MCP server to support Mapache's `GOOGLE_MCP_TOKEN_SOCKET` protocol: on an unauthorized Google request, POST `/google/token` to that Unix socket, read `accessToken` from the JSON response, and retry once. The wrapper keeps this private socket open only for the lifetime of its MCP child. A server that only reads `GOOGLE_MCP_ACCESS_TOKEN` at startup cannot pick up refreshed tokens while running. No MCP server is installed by this helper.
+
+Refresh, connect and disconnect serialize through Linux `flock` (provided by bootstrap's `util-linux`). Failed Google revocation leaves local credentials in place and reports failure so it can be retried. Plain `disconnect` removes authorization locally without requesting Google revocation. Revocation can affect other grants associated with the same Google OAuth project.
+
 ```json
 {
   "mcpServers": {

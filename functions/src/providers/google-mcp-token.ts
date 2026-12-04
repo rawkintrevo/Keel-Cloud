@@ -10,7 +10,7 @@ export const googleMcpTokenScript = String.raw`#!/usr/bin/env node
 import {createHash, randomBytes, randomUUID} from "node:crypto";
 import {createServer} from "node:http";
 import {execFile, spawn} from "node:child_process";
-import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from "node:fs";
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {homedir} from "node:os";
 import {join} from "node:path";
 
@@ -68,7 +68,8 @@ function writePrivateJson(path, value) {
 function clientConfig() {
   const raw = readJson(CLIENT_FILE, "Google OAuth client configuration");
   chmodSync(CLIENT_FILE, 0o600);
-  const configured = raw.installed || raw.web || raw;
+  if (!raw.installed) throw new Error("Use a Google Desktop OAuth client JSON (installed client).");
+  const configured = raw.installed;
   const clientId = String(configured.client_id || "").trim();
   const clientSecret = String(configured.client_secret || "").trim();
   if (!clientId) throw new Error("Google OAuth client configuration has no client_id.");
@@ -103,30 +104,18 @@ function accessToken() {
   return validAccessToken(value) ? value : null;
 }
 
-function acquireLock() {
+async function acquireLock() {
   ensurePrivateDirectory();
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    try {
-      mkdirSync(LOCK_DIR, {mode: 0o700});
-      writeFileSync(join(LOCK_DIR, "pid"), String(process.pid) + "\n", {mode: 0o600, flag: "wx"});
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        rmSync(LOCK_DIR, {recursive: true, force: true});
-      };
-    } catch (error) {
-      const pidFile = join(LOCK_DIR, "pid");
-      try {
-        const owner = Number.parseInt(readFileSync(pidFile, "utf8"), 10);
-        if (Number.isInteger(owner) && owner > 1) {
-          try { process.kill(owner, 0); } catch { rmSync(LOCK_DIR, {recursive: true, force: true}); continue; }
-        }
-      } catch { rmSync(LOCK_DIR, {recursive: true, force: true}); continue; }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    }
-  }
-  throw new Error("Timed out waiting for another Google MCP token refresh.");
+  // Kernel lock releases on process death; never unlink a lock another process uses.
+  return new Promise((resolve, reject) => {
+    const child = spawn("flock", ["-w", "30", LOCK_DIR + ".file", "sh", "-c", "echo ready; cat >/dev/null"], {stdio: ["pipe", "pipe", "ignore"]});
+    child.once("error", () => reject(new Error("Cannot acquire Google credential lock.")));
+    child.once("exit", () => reject(new Error("Timed out waiting for Google credential lock.")));
+    child.stdout.once("data", () => resolve(() => new Promise((done) => {
+      child.once("exit", done);
+      child.stdin.end();
+    })));
+  });
 }
 
 async function tokenRequest(body) {
@@ -134,25 +123,24 @@ async function tokenRequest(body) {
     method: "POST",
     headers: {"content-type": "application/x-www-form-urlencoded", accept: "application/json"},
     body: new URLSearchParams(body),
+    signal: AbortSignal.timeout(15000),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = String(result.error || "token_request_failed");
     if (error === "invalid_grant") throw new Error("Google refresh credentials were revoked; run connect again.");
-    throw new Error("Google token request failed (" + error + ").");
+    throw new Error("Google token request failed; check the OAuth client and retry.");
   }
   return result;
 }
 
-async function refresh() {
-  const cached = accessToken();
-  if (cached) return {...cached, reused: true};
-  const release = acquireLock();
+async function refresh(force = false) {
+  const release = await acquireLock();
   try {
-    const afterWait = accessToken();
-    if (afterWait) return {...afterWait, reused: true};
     const current = credentials();
-    if (!current) throw new Error("Google is not connected; run connect first.");
+    if (!current || current.status === "reconnect_required") throw new Error("Google is not connected; run connect first.");
+    const afterWait = accessToken();
+    if (afterWait && !force) return {...afterWait, reused: true};
     const client = clientConfig();
     let result;
     try {
@@ -174,7 +162,7 @@ async function refresh() {
     writePrivateJson(ACCESS_FILE, value);
     return {...value, reused: false};
   } finally {
-    release();
+    await release();
   }
 }
 
@@ -221,17 +209,21 @@ async function connect() {
   // Register the callback listener before a fast test/browser launcher can connect.
   setImmediate(() => launchBrowser(url.toString()));
   const query = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Timed out waiting for the Google OAuth callback.")), 5 * 60_000);
+    const timer = setTimeout(() => {
+      server.closeAllConnections();
+      server.close();
+      reject(new Error("Timed out waiting for the Google OAuth callback."));
+    }, 5 * 60_000);
     server.on("request", (request, response) => {
+      const parsed = new URL(request.url || "/", redirectUri);
+      if (parsed.pathname !== "/oauth/callback" || request.method !== "GET") { response.writeHead(404); response.end(); return; }
       try {
-        const parsed = new URL(request.url || "/", redirectUri);
-        if (parsed.pathname !== "/oauth/callback") { response.writeHead(404); response.end(); return; }
         if (parsed.searchParams.get("state") !== state) throw new Error("OAuth callback state did not match.");
         if (parsed.searchParams.get("error")) throw new Error("Google authorization was not completed.");
         const code = parsed.searchParams.get("code");
         if (!code) throw new Error("Google callback did not contain an authorization code.");
         response.writeHead(200, {"content-type": "text/plain; charset=utf-8"});
-        response.end("Google is connected. You can close this tab.\n");
+        response.end("Authorization received. Check the terminal for the connection result.\n");
         clearTimeout(timer); resolve({code});
       } catch (error) {
         response.writeHead(400, {"content-type": "text/plain; charset=utf-8"});
@@ -239,7 +231,6 @@ async function connect() {
         clearTimeout(timer); reject(error);
       } finally {
         server.closeIdleConnections?.();
-        server.closeAllConnections?.();
         server.close();
       }
     });
@@ -259,7 +250,8 @@ async function connect() {
 async function disconnect() {
   const current = credentials();
   if (current?.refresh_token && process.argv.includes("--revoke")) {
-    await fetch(REVOCATION_URL, {method: "POST", headers: {"content-type": "application/x-www-form-urlencoded"}, body: new URLSearchParams({token: current.refresh_token})}).catch(() => {});
+    const result = await fetch(REVOCATION_URL, {method: "POST", headers: {"content-type": "application/x-www-form-urlencoded"}, body: new URLSearchParams({token: current.refresh_token}), signal: AbortSignal.timeout(15000)});
+    if (!result.ok) throw new Error("Google revocation failed. Local credentials retained so you can retry; disconnect without --revoke removes them locally.");
   }
   rmSync(CREDENTIAL_FILE, {force: true});
   rmSync(ACCESS_FILE, {force: true});
@@ -272,14 +264,41 @@ async function execMcp() {
   const args = separator >= 0 ? process.argv.slice(separator + 2) : [];
   if (!command) throw new Error("Usage: google-mcp-token.mjs exec -- <mcp-command> [args...]");
   const token = await refresh();
-  const child = spawn(command, args, {stdio: "inherit", env: {...process.env, GOOGLE_MCP_ACCESS_TOKEN: token.access_token, GOOGLE_MCP_ACCOUNT_EMAIL: token.account || ""}});
-  child.on("exit", (code, signal) => { process.exitCode = signal ? 1 : (code ?? 1); });
+  const directory = mkdtempSync(join(ROOT, "mcp-"));
+  chmodSync(directory, 0o700);
+  const socket = join(directory, "token.sock");
+  // Mapache's Google MCP client already requests POST /google/token on 401.
+  // The socket exists only while this MCP child runs; no separate daemon.
+  let renewal;
+  const server = createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/google/token") { response.writeHead(404); response.end(); return; }
+    try {
+      if (!renewal) renewal = refresh(true).finally(() => { renewal = null; });
+      const fresh = await renewal;
+      response.writeHead(200, {"content-type": "application/json"});
+      response.end(JSON.stringify({accessToken: fresh.access_token}));
+    } catch {
+      response.writeHead(401, {"content-type": "application/json"});
+      response.end(JSON.stringify({error: "google_connection_reconnect_required"}));
+    }
+  });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(socket, resolve); });
+  chmodSync(socket, 0o600);
+  const child = spawn(command, args, {stdio: "inherit", env: {...process.env, GOOGLE_MCP_ACCESS_TOKEN: token.access_token, GOOGLE_MCP_TOKEN_SOCKET: socket, GOOGLE_MCP_ACCOUNT_EMAIL: token.account || ""}});
+  const cleanup = () => { server.closeAllConnections(); server.close(() => rmSync(directory, {recursive: true, force: true})); };
+  child.once("error", () => { cleanup(); fail("Cannot launch the configured MCP command."); });
+  child.once("exit", (code, signal) => { cleanup(); process.exitCode = signal ? 1 : (code ?? 1); });
+  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => child.kill(signal));
 }
 
 async function main() {
   ensurePrivateDirectory();
   const command = process.argv[2] || "status";
-  if (command === "connect") return connect();
+  if (command === "connect" || command === "disconnect") {
+    const release = await acquireLock();
+    try { return await (command === "connect" ? connect() : disconnect()); }
+    finally { await release(); }
+  }
   if (command === "refresh") { const token = await refresh(); console.log(JSON.stringify({state: "connected", account: token.account || "", expires_at: token.expires_at})); return; }
   if (command === "status") {
     const current = credentials();
