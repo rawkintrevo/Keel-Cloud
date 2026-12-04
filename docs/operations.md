@@ -231,7 +231,15 @@ Systemd optionally reads `/home/keel/.config/keel-cloud/service.env`. When neede
 
 ### VM-local Google MCP token helper (#9)
 
-Worker setup also installs `/usr/local/lib/keel-cloud/google-mcp-token.mjs`. It is an on-demand token wrapper, not a background service. Keep a user-supplied Google Desktop OAuth client JSON at `/home/keel/.config/keel-cloud/google-oauth-client.json` with mode `0600`, then run these commands as `keel`:
+Worker setup installs `/usr/local/lib/keel-cloud/google-mcp-token.mjs`. Configure these three values in `/home/keel/.config/keel-cloud/google-oauth.env`, owned by `keel` with mode `0600`:
+
+```ini
+GOOGLE_OAUTH_CLIENT_ID=your-client-id
+GOOGLE_OAUTH_CLIENT_SECRET=your-client-secret
+GOOGLE_OAUTH_REDIRECT_URI=http://127.0.0.1:8765/oauth/callback
+```
+
+Use literal, unquoted `KEY=value` lines; this file is read as data, never executed. The same environment variables are also accepted and override file values. For a Google Web application OAuth client, register the exact redirect URI in Google Cloud Console. This helper listens inside the VM at that address, so use an HTTP loopback address (`127.0.0.1` or `localhost`) with an explicit port of 1024 or higher and open consent in the VM browser. A hosted Mapache callback URL must be replaced with this registered VM-local callback. Existing Desktop JSON files remain supported as a fallback. Then run:
 
 ```sh
 sudo -iu keel node /usr/local/lib/keel-cloud/google-mcp-token.mjs connect

@@ -133,7 +133,12 @@ assert.equal(result.accessToken, 'token-2');
 
   it("rejects an OAuth callback with a mismatched state", async () => {
     const {root, script} = fixture();
-    writeFileSync(join(root, "google-oauth-client.json"), JSON.stringify({installed: {client_id: "client"}}), {mode: 0o600});
+    const listener = createServer();
+    await new Promise<void>((resolve) => listener.listen(0, "127.0.0.1", resolve));
+    const address = listener.address();
+    if (!address || typeof address === "string") throw new Error("no address");
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    writeFileSync(join(root, "google-oauth.env"), `GOOGLE_OAUTH_CLIENT_ID=client\nGOOGLE_OAUTH_CLIENT_SECRET=secret\nGOOGLE_OAUTH_REDIRECT_URI=http://127.0.0.1:${address.port}/custom-callback\n`, {mode: 0o600});
     const browser = join(root, "browser.sh");
     writeFileSync(browser, `#!/bin/sh
 node --input-type=module -e '

@@ -66,6 +66,33 @@ function writePrivateJson(path, value) {
 }
 
 function clientConfig() {
+  const settingsFile = join(ROOT, "google-oauth.env");
+  const settings = {};
+  if (existsSync(settingsFile)) {
+    chmodSync(settingsFile, 0o600);
+    for (const line of readFileSync(settingsFile, "utf8").split(/\r?\n/)) {
+      if (!line.trim() || line.trim().startsWith("#")) continue;
+      const match = line.match(/^(GOOGLE_OAUTH_CLIENT_ID|GOOGLE_OAUTH_CLIENT_SECRET|GOOGLE_OAUTH_REDIRECT_URI)=(.*)$/);
+      if (!match) throw new Error("Invalid google-oauth.env setting; use KEY=value lines.");
+      settings[match[1]] = match[2].trim();
+    }
+  }
+  for (const key of ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI"]) {
+    if (process.env[key] !== undefined) settings[key] = process.env[key];
+  }
+  if (Object.keys(settings).length) {
+    const clientId = String(settings.GOOGLE_OAUTH_CLIENT_ID || "").trim();
+    const clientSecret = String(settings.GOOGLE_OAUTH_CLIENT_SECRET || "").trim();
+    const redirectUri = String(settings.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
+    if (!clientId || !clientSecret || !redirectUri) throw new Error("Configure GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and GOOGLE_OAUTH_REDIRECT_URI.");
+    let redirect;
+    try { redirect = new URL(redirectUri); } catch { throw new Error("Invalid Google OAuth redirect URI."); }
+    if (redirect.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(redirect.hostname) || !redirect.port || Number(redirect.port) < 1024 || redirect.username || redirect.password || redirect.search || redirect.hash) {
+      throw new Error("Use a guest-local redirect such as http://127.0.0.1:8765/oauth/callback (port 1024 or higher).");
+    }
+    return {clientId, clientSecret, redirectUri, redirect};
+  }
+  // Retain support for previously installed Desktop client files.
   const raw = readJson(CLIENT_FILE, "Google OAuth client configuration");
   chmodSync(CLIENT_FILE, 0o600);
   if (!raw.installed) throw new Error("Use a Google Desktop OAuth client JSON (installed client).");
@@ -190,9 +217,10 @@ async function connect() {
   const server = createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(client.redirect ? Number(client.redirect.port) : 0, client.redirect?.hostname || "127.0.0.1", resolve);
   });
-  const redirectUri = callbackUrl(server);
+  const redirectUri = client.redirectUri || callbackUrl(server);
+  const callbackPath = new URL(redirectUri).pathname;
   const url = new URL(AUTHORIZATION_URL);
   url.searchParams.set("client_id", client.clientId);
   url.searchParams.set("redirect_uri", redirectUri);
@@ -216,7 +244,7 @@ async function connect() {
     }, 5 * 60_000);
     server.on("request", (request, response) => {
       const parsed = new URL(request.url || "/", redirectUri);
-      if (parsed.pathname !== "/oauth/callback" || request.method !== "GET") { response.writeHead(404); response.end(); return; }
+      if (parsed.pathname !== callbackPath || request.method !== "GET") { response.writeHead(404); response.end(); return; }
       try {
         if (parsed.searchParams.get("state") !== state) throw new Error("OAuth callback state did not match.");
         if (parsed.searchParams.get("error")) throw new Error("Google authorization was not completed.");
