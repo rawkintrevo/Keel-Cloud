@@ -185,3 +185,7 @@ Stopping a worker can interrupt active work. The portal requires disruption ackn
 The Firebase initialization module is tracked source. Its values come from Vite environment variables, not generated TypeScript. Set the GitHub Actions repository secret `KEEL_WEB_ENV` to the production `VITE_*` lines shown in `.env.example`, with real Firebase web configuration, `VITE_USE_MOCK=false`, and `VITE_USE_FIREBASE_EMULATORS=false`. Both hosting workflows write this secret to ignored `.env.local` immediately before building. A missing secret fails the build explicitly.
 
 Vite embeds `VITE_*` values in the browser bundle. Only include public Firebase web configuration and client flags; never include service-account keys, provider credentials, or server secrets. PR previews use this configuration too and therefore target the configured Firebase backend.
+
+## Device UI persistence fix
+
+Issue #7 is implemented in the Keel runtime fork. See [the pinned artifact build and validation gate](keel-device-persistence.md). Merging the Cloud integration does not deploy the fix; both Hub and device runtimes require the reviewed artifact or a future upstream release.
