@@ -231,6 +231,8 @@ Systemd optionally reads `/home/keel/.config/keel-cloud/service.env`. When neede
 
 ### VM-local Google MCP token helper (#9)
 
+Use the [full Google MCP OAuth runbook](google-mcp-oauth.md) for first-time setup, current verification status, file ownership, MCP compatibility, reconnect/revocation and troubleshooting.
+
 Worker setup installs `/usr/local/lib/keel-cloud/google-mcp-token.mjs`. Configure these three values in `/home/keel/.config/keel-cloud/google-oauth.env`, owned by `keel` with mode `0600`:
 
 ```ini
