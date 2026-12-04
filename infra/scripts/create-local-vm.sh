@@ -77,12 +77,25 @@ ssh_authorized_keys:
   - $KEY_TYPE $KEY_DATA
 ssh_pwauth: false
 write_files:
+  # Local development VMs allow administration from Keel's terminal.
+  - path: /etc/sudoers.d/90-keel-local
+    owner: root:root
+    permissions: '0440'
+    content: |
+      keel ALL=(ALL:ALL) NOPASSWD: ALL
+  - path: /etc/systemd/system/keel-cloud-machine.service.d/local-sudo.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Service]
+      NoNewPrivileges=false
   - path: /usr/local/sbin/keel-machine-bootstrap
     owner: root:root
     permissions: '0700'
     encoding: b64
     content: $BOOTSTRAP_BASE64
 runcmd:
+  - [visudo, -cf, /etc/sudoers.d/90-keel-local]
   - [env, KEEL_DISK_MODE=local, bash, /usr/local/sbin/keel-machine-bootstrap]
 EOF
 cat > "$TEMP_DIR/meta-data" <<EOF
