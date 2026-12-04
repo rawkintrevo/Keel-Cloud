@@ -88,3 +88,8 @@ playwright-report/
 
 # Local agent instructions
 AGENTS.md
+
+# Local OAuth credentials and downloaded client configurations
+/secrets/
+client_secret_*.json
+google-oauth.env

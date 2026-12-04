@@ -1,5 +1,6 @@
 import {machinePiSetupScript} from "./machine-pi-setup.js";
 import {machineInitialConfigurationScript} from "./machine-initial-configuration.js";
+import {machineGoogleMcpTokenScript} from "./google-mcp-token.js";
 
 /** Shared guest bootstrap for GCP and local Ubuntu VMs. */
 export function machineStartupScript<T extends {keelRelease: string}>(spec: T, dataDiskName = "keel-machine-data"): string {
@@ -75,7 +76,7 @@ run_keel_setup() {
     PATH=/home/keel/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     bash --noprofile --norc "$@"
 }
-${machinePiSetupScript()}${machineInitialConfigurationScript()}ln -sf "$(command -v keel)" /usr/local/bin/keel-cloud-app
+${machinePiSetupScript()}${machineGoogleMcpTokenScript()}${machineInitialConfigurationScript()}ln -sf "$(command -v keel)" /usr/local/bin/keel-cloud-app
 cat >/etc/systemd/system/keel-cloud-machine.service <<'UNIT'
 [Unit]
 Description=Keel Cloud managed machine

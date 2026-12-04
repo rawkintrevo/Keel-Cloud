@@ -63,6 +63,8 @@ No service-account key belongs in this repository. Use user ADC for the admin CL
 
 See:
 
+- [Google MCP OAuth runbook](docs/google-mcp-oauth.md) — client creation, VM credentials, consent, refresh, MCP integration and troubleshooting.
+
 - [docs/architecture.md](docs/architecture.md) — data boundaries and lifecycle design.
 - [docs/operations.md](docs/operations.md) — setup, deployment, adoption, VM and recovery procedures.
 - [docs/security.md](docs/security.md) — threat model and authorization rules.

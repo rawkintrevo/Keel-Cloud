@@ -229,6 +229,54 @@ For a configuration update that needs a service restart, perform that restart se
 
 Systemd optionally reads `/home/keel/.config/keel-cloud/service.env`. When needed, deliver this file separately inside the guest (for example over its authenticated SSH connection), owned by `keel:keel` with mode `0600`. Use systemd `KEY=value` syntax, not shell commands. Do not override bootstrap's HOME, PATH or data-directory settings. Never embed credential values in generated startup scripts/cloud metadata, package entries, source control or logs. No credential injection is implemented here.
 
+### VM-local Google MCP token helper (#9)
+
+Use the [full Google MCP OAuth runbook](google-mcp-oauth.md) for first-time setup, current verification status, file ownership, MCP compatibility, reconnect/revocation and troubleshooting.
+
+Worker setup installs `/usr/local/lib/keel-cloud/google-mcp-token.mjs`. Configure these three values in `/home/keel/.config/keel-cloud/google-oauth.env`, owned by `keel` with mode `0600`:
+
+```ini
+GOOGLE_OAUTH_CLIENT_ID=your-client-id
+GOOGLE_OAUTH_CLIENT_SECRET=your-client-secret
+GOOGLE_OAUTH_REDIRECT_URI=http://127.0.0.1:8765/oauth/callback
+```
+
+Use literal, unquoted `KEY=value` lines; this file is read as data, never executed. The same environment variables are also accepted and override file values. For a Google Web application OAuth client, register the exact redirect URI in Google Cloud Console. This helper listens inside the VM at that address, so use an HTTP loopback address (`127.0.0.1` or `localhost`) with an explicit port of 1024 or higher and open consent in the VM browser. A hosted Mapache callback URL must be replaced with this registered VM-local callback. Existing Desktop JSON files remain supported as a fallback. Then run:
+
+```sh
+sudo -iu keel node /usr/local/lib/keel-cloud/google-mcp-token.mjs connect
+sudo -iu keel node /usr/local/lib/keel-cloud/google-mcp-token.mjs status
+sudo -iu keel node /usr/local/lib/keel-cloud/google-mcp-token.mjs refresh
+sudo -iu keel node /usr/local/lib/keel-cloud/google-mcp-token.mjs disconnect --revoke
+```
+
+`connect` starts a short-lived loopback callback on `127.0.0.1`, opens the consent URL when `xdg-open` is available, and prints the same URL for a Chrome session inside the VM. It validates OAuth state and PKCE before saving the refresh token. Refresh credentials and the short-lived access-token cache stay in the persistent Keel home with mode `0600`; neither is placed in startup metadata, Firestore or logs. `refresh` uses an inter-process lock, so concurrent MCP launches make one token request. `disconnect --revoke` asks Google to revoke the local grant and removes both local credential files.
+
+Point an existing Google Workspace MCP server at the helper with a wrapper entry in the user's Pi/Keel MCP configuration. Replace the command and arguments below with the MCP server already installed in the VM:
+
+Continuous renewal requires the MCP server to support Mapache's `GOOGLE_MCP_TOKEN_SOCKET` protocol: on an unauthorized Google request, POST `/google/token` to that Unix socket, read `accessToken` from the JSON response, and retry once. The wrapper keeps this private socket open only for the lifetime of its MCP child. A server that only reads `GOOGLE_MCP_ACCESS_TOKEN` at startup cannot pick up refreshed tokens while running. No MCP server is installed by this helper.
+
+Refresh, connect and disconnect serialize through Linux `flock` (provided by bootstrap's `util-linux`). Failed Google revocation leaves local credentials in place and reports failure so it can be retried. Plain `disconnect` removes authorization locally without requesting Google revocation. Revocation can affect other grants associated with the same Google OAuth project.
+
+```json
+{
+  "mcpServers": {
+    "google-workspace": {
+      "command": "/usr/bin/node",
+      "args": [
+        "/usr/local/lib/keel-cloud/google-mcp-token.mjs",
+        "exec",
+        "--",
+        "node",
+        "/path/to/google-workspace-mcp/server.mjs"
+      ]
+    }
+  }
+}
+```
+
+An unconnected VM continues to boot; the wrapper reports `Google is not connected; run connect first` only when the MCP command is used. The initial consent flow requires a Chrome or Chromium session that can reach the VM's loopback callback. Installing or supervising a desktop browser remains an explicit machine prerequisite.
+
 ### Checks and local operation
 
 Unit tests execute the generated shell sections in temporary directories: both disk modes, persistent profile preservation, package/configuration reruns and failures, and stopping before service enablement when package/configuration fails. The real Pi installer and `pi-web-access` command were also run twice in an isolated home without changing the host user's Pi configuration. No GCP or libvirt VM was created for validation.
@@ -239,4 +287,4 @@ For an explicitly requested local VM:
 infra/scripts/create-local-vm.sh my-keel-worker
 ```
 
-After connecting to the created guest, wait for `sudo cloud-init status --wait`, then check `sudo systemctl is-active keel-cloud-machine` and `sudo -iu keel pi --version`. GCP startup logs and local `/var/log/cloud-init-output.log` expose setup failures. Reruns intentionally keep the service disabled if a required step fails; fix the error and rerun bootstrap before starting it. Chrome/desktop installation is not part of this change; #9 must handle its browser prerequisite explicitly.
+After connecting to the created guest, wait for `sudo cloud-init status --wait`, then check `sudo systemctl is-active keel-cloud-machine` and `sudo -iu keel pi --version`. GCP startup logs and local `/var/log/cloud-init-output.log` expose setup failures. Reruns intentionally keep the service disabled if a required step fails; fix the error and rerun bootstrap before starting it. Chrome/desktop installation remains an explicit prerequisite for the Google consent flow described above.
