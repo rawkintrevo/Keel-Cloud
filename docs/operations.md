@@ -162,6 +162,31 @@ reachability, managed resource labels, the unprivileged guest service,
 persistent data mount, systemd linger and the IAP-only SSH firewall. It makes
 no lifecycle, Firestore or Hub configuration changes.
 
+## Connect an existing Ubuntu desktop
+
+Log in with **Ubuntu on Xorg** and open a terminal as your normal desktop user.
+You need sudo access for desktop packages, build tools and npm if missing.
+The installer keeps its own Node.js 24.24.0 runtime under `~/.local/share/keel-desktop`.
+
+```bash
+curl -fsSLo setup-keel-desktop.sh https://raw.githubusercontent.com/rawkintrevo/Keel-Cloud/main/infra/scripts/setup-keel-desktop.sh
+bash setup-keel-desktop.sh
+```
+
+The installer adds X11 capture and input tools, installs Keel 0.128.0 with
+the repeated-pointer fix, and enables a user service at graphical login.
+Open http://127.0.0.1:8788 on that desktop. In Device Center, connect an
+existing Hub using its HTTPS URL and approve the new device in the Hub.
+Each desktop gets its own workspace and pairing data under `~/keel-desktop`.
+Keep the data private. Desktop control and task execution can give the Hub
+access to your logged-in account. Only enable them for a trusted Hub.
+
+The installer stops if it finds an existing installation or port 8788 is
+busy. To diagnose startup, run `systemctl --user status keel-desktop` and
+`journalctl --user -u keel-desktop -n 50`. To stop the device and disable
+automatic startup while keeping its data, run
+`systemctl --user disable --now keel-desktop`.
+
 ## Managed worker machines
 
 The portal can provision GCP worker VMs from a Hub page when `KEEL_ENABLE_MACHINE_PROVISIONING=true`. Worker creation is separate from Hub provisioning and uses fixed product presets: Small (`e2-medium`, shared CPU, 4 GiB), Medium (`e2-standard-2`, 8 GiB), and Large (`e2-standard-4`, 16 GiB). Each worker has a 20 GiB boot disk and a retained 30 GiB balanced persistent data disk. The machine service account list is empty; the VM does not receive the provisioning identity.

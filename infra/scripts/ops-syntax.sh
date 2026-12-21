@@ -9,6 +9,7 @@ scripts=(
   rollback-keel-hub.sh
   build-keel-persistence.sh
   create-local-vm.sh
+  setup-keel-desktop.sh
   keel-startup.sh
 )
 
